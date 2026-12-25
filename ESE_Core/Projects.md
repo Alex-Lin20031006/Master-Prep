@@ -4,6 +4,21 @@
 
 [課程筆記總覽](README.md)
 
+## 零階段 — 先把一個小型 C 專案保存成可重現版本
+
+如果目前只會基礎語法，P1 的 MVP 之前先做可執行的練習；每一步都有明確驗收，不要直接下載完整作品當自己的實作。
+
+| Milestone | 測試 | Artifact |
+| --- | --- | --- |
+| M0：CLion/cc、Git | 正常 build 和 run、breakpoint | 環境與版本記錄 |
+| M1：array / average | 0、正常、超長、負值 | 自己的 C code 和預期輸出 |
+| M2：function / pointer | input length/null／ownership | 接口、header、host tests |
+| M3：ring buffer | full、empty、回繞、多次覆寫 | reference comparator |
+| M4：模組與 build | 重建及測試 | CMake、Git 清楚 commits、英文 README |
+| M5：硬體選配 | device ID、sample interval、錯誤恢復 | 明確 board、trace、限制 |
+
+[C/C++ 指南](../C_Programming_and_Debugging.md) 教這些基本方法；[Verification](09_Verification_and_Reliability.md) 提供測試表與研究紀錄。新增 [Wearable/AI](10_Wearable_Systems_and_Embedded_AI.md) 可作 P1、P4、P5 延伸。所有上述步驟需要讀者自行完成，不冒稱已做或測過實板。
+
 ## 建議先選哪個
 
 先完成P1，再選P2加深即時理論；接著以P4串接IoT形成一個有測試證據的作品。P5／P6各選一個小實驗並行；P7適合logic學完後，P8留到Linux基礎熟悉再做。不需要同時完成八個專案。
