@@ -109,6 +109,12 @@ Run `python3 filter_comparison.py` from the [signals lab folder](ESE_Core/exampl
 
 The [RTL lab](ESE_Core/examples/rtl) was actually simulated with Icarus Verilog 12.0: 65,536 saturating additions, 8,191 sequence-detector streams, 2,018 FIFO test cycles and 2,008 elastic-stage test cycles passed. An intentionally incorrect saturation result failed as expected. The [signals examples](ESE_Core/examples/signals) passed host C/Python tests and generate reproducible synthetic signal comparisons; the [advanced examples](ESE_Core/examples/advanced) check expression parsing, queue conservation and finite ring state exploration. Embedded code blocks in the workbooks have their own evidence and limitations. None of these results establishes FPGA synthesis, static timing closure, board operation or measured device power.
 
+### Verification snapshot (December 25, 2026)
+
+- Repository inventory: 23 English Markdown documents, including 15 substantive workbooks, two README guides and six compatibility navigation pages. All 116 Mermaid blocks passed a Mermaid 11 syntax parse; all 310 local Markdown links and anchors were checked. This is not a claim of checking every GitHub-rendered page visually.
+- Standalone suite: nine Python models, four C programs and one C++17 program, strict compiler warnings, debug/release checks, host AddressSanitizer/UndefinedBehaviorSanitizer checks (leak detection disabled in the sandbox), and actual Icarus Verilog simulation passed. Every complete executable C/C++ and Python Markdown example checked in the final pass compiled or ran successfully as appropriate (75 compile/run commands). Partial snippets are teaching fragments; intentional negative examples are not production code.
+- Evidence is synthetic or host-based. Hardware power, signal accuracy, MCU timing, FPGA synthesis/STA, target portability and clinical accuracy require separate validation. External links were checked where accessible; some publishers rejected automated requests. Course offerings, requirements and target tools must be confirmed with the university.
+
 ## Build a credible portfolio
 
 Each project should contain a concise README, explicit requirements, an architecture or data-flow diagram, build instructions, test cases, and actual results. Include reproducibility details such as compiler/tool versions and configuration. Record limitations and future work. Teach yourself to explain every design decision; do not present reference solutions as your independent work.
