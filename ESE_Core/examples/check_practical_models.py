@@ -25,6 +25,10 @@ def moving_average(samples, width):
 
 def fixed_priority_response(c, blocking, higher, deadline):
     """Independent, preemptive single core; bounded blocking and no jitter."""
+    if c <= 0 or blocking < 0 or deadline <= 0 or any(
+        execution <= 0 or period <= 0 for execution, period in higher
+    ):
+        raise ValueError("invalid task parameters")
     r = c + blocking
     while r <= deadline:
         nxt = c + blocking + sum(math.ceil(r/t) * execution
@@ -39,7 +43,8 @@ def main():
           2.08599784413424)
     check("I2C 45 clocks at 400 kHz [us]", 45 / 400000 * 1e6, 112.5)
     check("UART payload [bytes/s]", 115200 / 10, 11520)
-    check("ideal ADC code midpoint [V]", 2048 * 3.3 / 4096, 1.65)
+    check("ideal ADC code-times-bin-width [V]", 2048 * 3.3 / 4096, 1.65)
+    check("ideal ADC bin midpoint [V]", (2048 + 0.5) * 3.3 / 4096, 1.65040283203125)
     check("first full window mean", moving_average([8,12,15,9,11], 3)[0],
           35 / 3)
     check("last window mean", moving_average([8,12,15,9,11], 3)[-1],
