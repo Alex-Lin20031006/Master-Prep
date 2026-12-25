@@ -483,7 +483,9 @@ def simulate(tasks, horizon, policy):
 harmonic = [("A", 1, 2, 2), ("B", 2, 4, 4)]
 for policy in ("RM", "EDF"):
     trace, misses = simulate(harmonic, 4, policy)
-    if trace != ["A", "B", "A", "B"] or misses:
+    expected_trace = (["A", "B", "A", "B"] if policy == "RM"
+                      else ["A", "B", "B", "A"])
+    if trace != expected_trace or misses:
         raise RuntimeError((policy, trace, misses))
 _, misses = simulate([("X", 3, 10, 2)], 4, "EDF")
 if misses != [("X", 0)]:
@@ -491,7 +493,7 @@ if misses != [("X", 0)]:
 print("PASS: finite-horizon harmonic and deadline-miss traces")
 ```
 
-This simulator models zero overhead, integral ticks, periodic simultaneous start, and **drops** ready unfinished jobs when their deadline is reached. A different miss policy or arbitrary releases can produce different traces. Add trace records, exercise equal-deadline ties, compare against hand schedules, and state the precise horizon. Never infer real CPU latency from the simulation.
+At tick 2 of the harmonic trace, EDF sees two jobs with equal absolute deadline 4 and chooses the earlier-released B, while RM chooses A. Both traces are feasible. This simulator models zero overhead, integral ticks, periodic simultaneous start, and **drops** ready unfinished jobs when their deadline is reached. A different miss policy or arbitrary releases can produce different traces. Add trace records, exercise equal-deadline ties, compare against hand schedules, and state the precise horizon. Never infer real CPU latency from the simulation.
 
 <a id="rtos-workflow"></a>
 
