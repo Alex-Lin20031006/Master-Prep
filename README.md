@@ -58,7 +58,14 @@ Use CLion on a Mac for host C/C++ projects. Start with a compiler, CMake, Git, a
 
 ## Reproducible teaching examples
 
-From the repository root (use the exact compiler and simulator installed on your machine):
+Use the [host verification runner](ESE_Core/examples/run_host_checks.py) to execute the eight standalone Python checks and four standalone C programs in debug/release modes. Optional `--rtl` also runs the Icarus Verilog lab, and `--sanitizers` adds supported host ASan/UBSan checks. Run assertion-based Python scripts without `-O`. These are host/reference checks, not target validation.
+
+```sh
+python3 ESE_Core/examples/run_host_checks.py
+python3 ESE_Core/examples/run_host_checks.py --rtl
+```
+
+To run individual examples from the repository root (use the exact compiler and simulator installed on your machine):
 
 ```sh
 python3 ESE_Core/examples/check_models.py
