@@ -21,6 +21,19 @@
 
 [Repository README](../README.md) · [Mac 優先專案規劃](Projects.md)
 
+## 2026-12-24/25 補充學習第一輪
+
+| 先讀／延伸 | 應用 |
+| --- | --- |
+| [C/C++ 和除錯](../C_Programming_and_Debugging.md) | 進入 5813 和 5713 前，具備獨立編譯、測試和 pointer/array 的基本能力 |
+| [電學與訊號](../Electronics_and_Signals.md) | 進入 5613、5833、5853 前補電路、ADC、sampling、filter |
+| [08 嵌入式系統架構](08_Embedded_Systems_Architecture.md) | 啟動、memory map、I/O、DMA、processor/OS 選擇 |
+| [09 驗證及可靠性](09_Verification_and_Reliability.md) | 所有課都需要需求、boundary test、可重現與實測證據 |
+| [10 穿戴式及 Embedded AI](10_Wearable_Systems_and_Embedded_AI.md) | 結合感測、訊號處理、TinyML、BLE、能源及隱私 |
+| [11 研究所課程與選修能力地圖](11_Graduate_Curriculum_and_Electives.md) | 對照每門 core 和選修方向；查明 5803 catalog 與系網差異 |
+
+各核心筆記末段新增原創逐步例題或自學驗收，原有內容與來源保留。新增可執行 [C17 host stats lab](examples/host_stats_lab.c) 及 [數值模型](examples/check_practical_models.py)。已在 Linux host 驗證，不等同真板或 Mac 實測。請依 README 建置命令重跑。
+
 ## 課程範圍與合併方式
 
 校方公開ESE頁面目前寫 **任選五門core courses**，不是七門全部必修。另有兩門ESE electives（或更多core）與三門open 5000-level electives，個人選課需按適用catalog及advisor核可。本文仍完整整理圖片中的七門，讓你可預習與選擇。
