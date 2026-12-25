@@ -17,6 +17,7 @@ This is independent preparation for graduate coursework. It combines closely rel
 | ECEN 5863 | RTL, pipeline, FIFO, clock domain crossing, reset and static timing | [Logic Design and FPGA](../Logic_Design.md) |
 | Additional architecture preparation | Startup, memory maps, bus, cache, architecture selection and system budgets | [Computer and Embedded Architecture](../Computer_Architecture.md) |
 | Cross-disciplinary | Requirements, testing, fault handling, measurement and reproducible research | [Verification and Reliability](09_Verification_and_Reliability.md) |
+| Mathematical prerequisites | Linear algebra, uncertainty, transforms, DSP, optimization and estimation | [Applied Mathematics and DSP](../Applied_Mathematics_and_DSP.md) |
 | Specialization | Wearable sensing, windowing, embedded inference, BLE, energy and privacy | [Wearable Systems and Embedded AI](10_Wearable_Systems_and_Embedded_AI.md) |
 | Elective preparation | Computer security, PCB and signal integrity, OS, computer vision, compilers, scalable systems and formal verification | [Graduate Curriculum and Electives](11_Graduate_Curriculum_and_Electives.md) |
 
@@ -29,7 +30,7 @@ The department's [ESE page](https://www.colorado.edu/ecee/academics/graduate-pro
 3. [Electronics and Signals](../Electronics_and_Signals.md), hardware integration and architecture: circuits, physical measurement and peripheral interfaces.
 4. Real-time and embedded operating systems: release, execution, deadline, blocking, concurrency and resources.
 5. Networking and power: communication, delivery semantics, sleep, measurement and recovery.
-6. Signal processing and wearable systems: sampling, calibration, windows, inference and responsible use.
+6. [Applied Mathematics and DSP](../Applied_Mathematics_and_DSP.md), signal processing and wearable systems: sampling, calibration, windows, inference and responsible use.
 7. Programmable logic: spatial parallelism, timing and verification. Explore advanced subjects only after the relevant fundamentals.
 8. In every stage, use the verification guide and portfolio exercises to turn concepts into test evidence.
 
@@ -51,6 +52,7 @@ Run from the repository root:
 ```sh
 python3 ESE_Core/examples/check_models.py
 python3 ESE_Core/examples/check_practical_models.py
+python3 ESE_Core/examples/signals/math_dsp.py
 cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Werror ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_lab
 /tmp/host_stats_lab
 cc -std=c11 -Wall -Wextra -Werror ESE_Core/examples/firmware_core.c -o /tmp/firmware_core
