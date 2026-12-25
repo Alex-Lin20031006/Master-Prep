@@ -1,6 +1,6 @@
 """Run the repository's standalone educational host checks.
 
-Requires Python 3 and a C11/C17 compiler. Optional --rtl requires Icarus
+Requires Python 3, a C11/C17 compiler and a C++17 compiler. Optional --rtl requires Icarus
 Verilog (iverilog, vvp). No network, hardware, credentials or external data
 are used. Generated files are written to a temporary directory.
 """
@@ -46,9 +46,13 @@ def main():
                         help="also build C tests with supported ASan/UBSan flags")
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"),
                         help="C compiler executable (not a shell command)")
+    parser.add_argument("--cxx", default=os.environ.get("CXX", "c++"),
+                        help="C++ compiler executable (not a shell command)")
     args = parser.parse_args()
     if not shutil.which(args.cc):
         parser.error("C compiler not available")
+    if not shutil.which(args.cxx):
+        parser.error("C++ compiler not available")
     if args.rtl and not (shutil.which("iverilog") and shutil.which("vvp")):
         parser.error("--rtl requires iverilog and vvp on PATH")
     # Isolate the child environment from accidental global Python optimization.
@@ -71,6 +75,12 @@ def main():
                 binary = work/(source.stem+"-"+mode)
                 run(common+flags+[source,"-lm","-o",binary], work, env)
                 run([binary], work, env)
+        cpp_common = [args.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                      "-Wpedantic", "-Wconversion"]
+        for mode, flags in modes:
+            binary = work/("modern-cpp-"+mode)
+            run(cpp_common+flags+[ROOT/"modern_cpp.cpp","-o",binary], work, env)
+            run([binary], work, env)
         if args.rtl:
             run(["sh", ROOT/"rtl"/"run_sim.sh"], work, env)
         else:
