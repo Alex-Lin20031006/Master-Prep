@@ -1,452 +1,673 @@
-# Mac-first Embedded Projects｜學習專案規劃
+# Mac-First Embedded Engineering Portfolio Projects
 
-> 所有完整專案狀態：**planned**。以下是規格與里程碑，不是已完成的作品。估時是針對自學的工作量預估，不含安裝疑難與正式課堂作業；每週6–8小時可分階段完成。查核：2026-09-29。
+> **Status: all full portfolio projects are planned.** This guide defines requirements, milestones, tests and evidence rather than delivering completed personal projects. Teaching examples in this repository demonstrate concepts and may be used to learn from and test against. They are not a substitute for independently writing and explaining your own implementation. Physical hardware, regulatory, medical-device, production or safety validation is not implied.
 
-[課程筆記總覽](README.md)
+[Study roadmap](README.md) | [C and firmware foundations](../C_Programming_and_Debugging.md) | [Verification](09_Verification_and_Reliability.md) | [Graduate curriculum](11_Graduate_Curriculum_and_Electives.md)
 
-## 零階段 — 先把一個小型 C 專案保存成可重現版本
+## 1. Build the smallest project you understand
 
-如果目前只會基礎語法，P1 的 MVP 之前先做可執行的練習；每一步都有明確驗收，不要直接下載完整作品當自己的實作。
+Use CLion on macOS with a compatible compiler, CMake, Git and Python 3. Start without purchasing boards or depending on cloud accounts. Learn one skill at a time, save reproducible milestones and make mistakes visible through tests. A project is stronger when you can explain why a boundary condition fails and demonstrate a fix than when you merely have a polished dashboard.
 
-| Milestone | 測試 | Artifact |
+| Foundation milestone | Task | Evidence and success criterion |
 | --- | --- | --- |
-| M0：CLion/cc、Git | 正常 build 和 run、breakpoint | 環境與版本記錄 |
-| M1：array / average | 0、正常、超長、負值 | 自己的 C code 和預期輸出 |
-| M2：function / pointer | input length/null／ownership | 接口、header、host tests |
-| M3：ring buffer | full、empty、回繞、多次覆寫 | reference comparator |
-| M4：模組與 build | 重建及測試 | CMake、Git 清楚 commits、英文 README |
-| M5：硬體選配 | device ID、sample interval、錯誤恢復 | 明確 board、trace、限制 |
+| M0 — environment | Open CLion project, configure compiler/CMake, run in debugger | Clean build, run, breakpoint observed; record tool version |
+| M1 — arrays & averages | Read bounded sequence, calculate sum and mean | Cases 0, normal, oversized, negative and invalid input; no division by zero |
+| M2 — functions & pointers | Separate validation and processing, define pointer contract | Header/API, length and ownership rules, normal/negative tests |
+| M3 — ring buffer | Fixed capacity ten, append, overwrite oldest per policy | Empty, full, wrap, repeated overwrite; independent reference comparator |
+| M4 — module/build | Separate source/tests and update CMake/README | Clean rebuild and test; descriptive Git commits |
+| M5 — optional hardware | Read real sensor with supported board/interface | Device ID, acquisition timestamps, error path, measured limitations |
 
-[C/C++ 指南](../C_Programming_and_Debugging.md) 教這些基本方法；[Verification](09_Verification_and_Reliability.md) 提供測試表與研究紀錄。新增 [Wearable/AI](10_Wearable_Systems_and_Embedded_AI.md) 可作 P1、P4、P5 延伸。所有上述步驟需要讀者自行完成，不冒稱已做或測過實板。
+Implement these yourself before attempting a complete P1. The [C workbook](../C_Programming_and_Debugging.md) and [signals workbook](../Electronics_and_Signals.md) provide examples to study, including a verified rolling mean. Solve from the contract first, then compare; don't simply copy reference code into a personal repository and label it your work.
 
-## 建議先選哪個
+### 1.1 The repeatable workflow
 
-先完成P1，再選P2加深即時理論；接著以P4串接IoT形成一個有測試證據的作品。P5／P6各選一個小實驗並行；P7適合logic學完後，P8留到Linux基礎熟悉再做。不需要同時完成八個專案。
+```mermaid
+flowchart LR
+    R["Write small requirement"] --> P["Predict behavior"]
+    P --> I["Implement independently"]
+    I --> T["Run normal and failure tests"]
+    T -->|Failure| D["Inspect and diagnose"]
+    D --> I
+    T -->|Pass| C["Commit reproducible milestone"]
+    C --> DOC["Explain evidence and limitations"]
+```
 
-| 專案 | 環境 | 估時 | 對應課程 |
-| --- | --- | --- | --- |
-| [P1 虛擬感測器與可測試韌體核心](#p1) | Mac 原生 | 18-28 小時 | 5613 + 5813 |
-| [P2 RM／EDF 排程分析與視覺化工具](#p2) | Mac 原生 | 16-24 小時 | 5623 |
-| [P3 Linux 感測資料收集服務](#p3) | Mac + Linux VM | 24-36 小時 | 5813 + 5713 |
-| [P4 可斷線復原的本機 IoT 管線](#p4) | Mac 原生 | 20-32 小時 | 5823 + 5773 |
-| [P5 低功耗節點能量預算工具](#p5) | Mac 原生 | 12-20 小時 | 5833 + 5823 |
-| [P6 感測雜訊與馬達 PI 控制模擬器](#p6) | Mac 原生 | 18-30 小時 | 5853 + 5623 |
-| [P7 RTL 串流處理與 FIFO 驗證](#p7) | Mac 原生 simulation | 24-40 小時 | 5863 |
-| [P8 可重建的 Embedded Linux 映像](#p8) | Linux build host + QEMU | 30-50 小時 | 5713 + 5613 |
+For each milestone maintain a small specification, tests, build instructions, commit and short notes. Before calling it finished, independently reproduce from clean state, deliberately exercise one failure, record outcome, and remove secrets or unnecessary personal data from the public output.
+
+## 2. Select a coherent sequence
+
+The estimates below are original planning ranges for study time, not course credit hours or committed delivery dates. Installation problems, class obligations and debugging may extend them. At 11–15 self-study hours per week, choose one main project and one small supporting concept, not all projects in parallel. During demanding class weeks reduce project hours.
+
+| Project | Environment | Estimated hours | Preparation relevance |
+| --- | --- | ---: | --- |
+| [P1 — Virtual sensor and testable firmware core](#p1) | Mac native | 18–28 | 5613, 5813 |
+| [P2 — RM/EDF timing analyzer](#p2) | Mac native | 16–24 | 5623 |
+| [P3 — Linux sensor ingestion service](#p3) | Linux VM/host | 24–36 | 5813, 5713 |
+| [P4 — Recoverable local IoT pipeline](#p4) | Mac native | 20–32 | 5823, 5773 |
+| [P5 — Low-power energy model](#p5) | Mac native | 12–20 | 5833, 5823 |
+| [P6 — Sensor noise and feedback simulator](#p6) | Mac native, software only | 18–30 | 5853, 5623 |
+| [P7 — RTL stream and FIFO verification](#p7) | Mac-compatible simulator | 24–40 | 5863 |
+| [P8 — Rebuildable Embedded Linux image](#p8) | Linux build host/QEMU | 30–50 | 5713, 5613 |
+| [P9 — Optional wearable capstone](#p9) | Start on host, target later if suitable | 35–60+ | Integrates primary wearable track |
+
+Recommended sequence for firmware/wearables: M0–M4 → P1 → P2 (timing) → P4 (connectivity) + P5 (energy) → optional P9. P3/P8 are excellent alternatives for a Linux specialization. P6 reinforces signals, and P7 provides hardware/RTL evidence after logic foundations.
+
+```mermaid
+flowchart TD
+    BASE["Foundation milestones M0-M4"] --> P1["P1: sensor core"]
+    P1 --> P2["P2: real-time analysis"]
+    P1 --> P3["P3: Linux ingestion"]
+    P1 --> P4["P4: recoverable IoT"]
+    P1 --> P5["P5: energy budget"]
+    P1 --> P6["P6: signal and process simulation"]
+    LOG["Digital logic study"] --> P7["P7: RTL streaming"]
+    P3 --> P8["P8: Linux image"]
+    P2 --> P9["Optional P9: wearable capstone"]
+    P4 --> P9
+    P5 --> P9
+    P6 --> P9
+```
+
+### 2.1 Evidence levels
+
+| Level | Claim you may support | Evidence |
+| --- | --- | --- |
+| Specification | Requirements are defined | Written input/output contract, tests planned |
+| Reference model | Expected behavior under assumptions | Reproducible independent model |
+| Host tested | Function on stated host/toolchain | Actual command output, tests, sanitizer where supported |
+| Target built | Compiled/linked for specified target | Exact toolchain, config, image and build logs |
+| Target observed | Worked on stated hardware/conditions | Logs/traces, setup, test cases and conditions |
+| Hardened / verified | Specific defined properties and realistic failure tests | Scope, coverage, known gaps, measurement results |
+
+Never jump from one level to the next based on a reference notebook or a screenshot. In particular, host simulation is not MCU timing, RTL simulation is not board timing, and an educational sensor classifier is not medical accuracy.
 
 <a id="p1"></a>
-## P1 — 虛擬感測器與可測試韌體核心
 
-**狀態：planned｜Mac 原生｜入門｜18-28 小時**
+## P1 — Virtual sensor and testable firmware core
 
-### 目標
+**Status: planned. Mac native. Entry level. Estimated 18–28 hours.**
 
-用同一份 C 核心處理合成感測資料，建立採樣、ring buffer、hysteresis、fault 與 logging。這是日後火災偵測專案的軟體基礎。
+### Objective
 
-### 工具與環境
+Use one portable C core for repeatable synthetic sensor input, bounded storage, statistics, hysteresis, fault handling and output events. It is a reusable foundation for a benign educational temperature/measurement monitor, not a life-safety alarm.
 
-C11 compiler、Python 3、Git；可選 AddressSanitizer。第一版不需要開發板、Docker 或雲端。
+### Tools and environment
 
-### 架構
+CLion, a C11/C17 compiler, CMake, Git and Python 3. Optional AddressSanitizer/UndefinedBehaviorSanitizer when supported. Start without physical devices, Docker or cloud account.
 
-CSV replay adapter → sample validator → fixed-size queue → state machine → event CSV；所有硬體讀取留在 adapter。
+### Architecture and ownership
 
-### 輸入／輸出契約
+```mermaid
+flowchart LR
+    CSV["CSV replay adapter"] --> VAL["Validate sample"]
+    VAL --> RB["Capacity-bounded ring"]
+    RB --> AVG["Running statistics"]
+    VAL --> FSM["Monitor state machine"]
+    AVG --> FSM
+    FSM --> OUT["Event log"]
+    RB --> COUNTS["Dropped/overwritten counters"]
+    COUNTS --> OUT
+```
 
-CSV 欄位 t_ms、seq、temperature_c、valid；固定 100 ms 理想取樣。輸出 t_ms、state、reason、dropped_count。溫度門檻是教學設定，不是火警標準。
+Keep parsing and hardware access outside the core logic. A sample record is copied or passed under documented ownership; no hidden global shared state for the first version. Decide whether buffer intentionally overwrites the oldest record or rejects the newest. Distinguish intended history eviction from unintentional data loss and count separately if appropriate.
 
-### 里程碑
+### Input/output contract
 
-1. M1：先寫輸入 schema 與 NORMAL／ALARM／SENSOR_FAULT 轉移表；手算六個小情境。
-2. M2：完成 C decode、queue、溫度門檻與 reset policy；使用本次提供的 firmware_core.c 作小型參考。
-3. M3：加入 CSV replay 與錯誤注入；以同一輸入比對預期事件。
-4. M4：整理 CLI、測試命令、架構圖與 2 分鐘 demo。
+Input CSV fields: t_ms, seq, temperature_c, valid. First version: monotonic timestamps, ideal 100-ms nominal spacing, finite valid temperatures within a modeled range; document handling of invalid/missing rows. Do not silently accept malformed text or stale readings. Output t_ms, state, reason, count, dropped_count. Additional mean/quality fields may be nullable/explicit status at warm-up.
 
-### 驗收標準
+Choose a fictional demonstration threshold (e.g. enter HIGH at 30 units, exit under lower 28 units; use arbitrary synthetic measurements). Treat it as tutorial thresholds, not physical safety or medical standards. Define equal-boundary behavior and invalid timeout. For example: state NORMAL→HIGH on valid average ≥ high threshold and state HIGH→NORMAL on valid average ≤ low threshold, with explicit warm-up/fault policy. The exact thresholds are learning inputs.
 
-至少 12 個命名案例：正常、等於門檻、上下抖動、timeout、無效值、滿 queue、reset 等；每個案例 exact-match 預期事件。編譯無警告，支援的 sanitizer 下無錯誤。
+| State | Event | Next | Note |
+| --- | --- | --- | --- |
+| NORMAL | Valid, measurement below high threshold | NORMAL | No duplicate transition output |
+| NORMAL | Qualified high event | HIGH | Record trigger and timestamp |
+| HIGH | Qualified low event | NORMAL | Hysteresis separate thresholds |
+| Any active state | Invalid or timeout according to contract | SENSOR_FAULT | Distinguish reason |
+| SENSOR_FAULT | Recovery condition satisfied | NORMAL or evaluated state | Specify number/validity of samples |
+| Any state | Explicit reset | Defined initial state | Clear or preserve history by contract |
 
-### GitHub交付
+### Milestones
 
-src/、tests/fixtures/、docs/spec.md、test-results.txt、sample-output.csv。README 區分 host-tested 與 planned hardware adapter。
+| Step | Deliverable | Stop/go check |
+| --- | --- | --- |
+| P1.1 | Schema and state-transition table | Trace at least six hand-made scenarios |
+| P1.2 | Portable C validator, ring, running statistics | Compile and test as pure host module |
+| P1.3 | Evaluated state machine, reset/hysteresis | Independently confirm boundary behavior |
+| P1.4 | CSV replay and error-injection fixture generator | Same input yields same output |
+| P1.5 | CLI and logs | Explicit counts, clear error/status values |
+| P1.6 | Clean documentation, short demo, test report | Another reader can reproduce |
 
-### 可選硬體擴展
+[firmware_core.c](examples/firmware_core.c), [host_stats_lab.c](examples/host_stats_lab.c) and [moving_mean.c](examples/signals/moving_mean.c) are reference teaching material. Implement your own API and compare against an independent list/deque model. Review memory preconditions and use error returns instead of arbitrary global sentinel values.
 
-可選：把 CSV adapter 換成 Raspberry Pi 3B 的數位感測器讀取。先確認 3.3V 介面；類比感測器另需 ADC。核心 state machine 不改。
+### Acceptance tests (planned)
 
-### 能力界線
+| ID | Case | Required observable result |
+| --- | --- | --- |
+| P1-T01 | No samples | Explicit absent mean/status, no divide by zero |
+| P1-T02 | One valid sample | Exact mean under defined warm-up behavior |
+| P1-T03 | Ten valid samples | Count=10, correct sum/mean |
+| P1-T04 | Eleventh sample | Oldest eviction or new-rejection as specified |
+| P1-T05 | Many wraps | Contents match last-capacity reference per policy |
+| P1-T06 | Signed extrema/negative values | No unintended overflow; correct bounds |
+| P1-T07 | Truncated or malformed CSV | Explicit rejection/error, no out-of-bound read |
+| P1-T08 | Unknown valid flag/stale sequence | Policy applied and counter updated |
+| P1-T09 | Equal high threshold | Exactly specified transition |
+| P1-T10 | Near thresholds oscillation | Hysteresis prevents unintended repeated events |
+| P1-T11 | Missing/timeout | Defined SENSOR_FAULT transition |
+| P1-T12 | Reset while full | Defined reset state, correct count/history |
+| P1-T13 | Fault recovery after valid samples | No premature reset, transition exactly as contract |
+| P1-T14 | Duplicate sequence or nonmonotonic time | Reject/mark according to policy |
 
-Host 模型不能證明感測器準確度、警報可靠度或 MCU interrupt timing；不作實際生命安全警報裝置。
+At least twelve named exact-output fixtures; build with strict warnings, both debug and optimized configuration; run supported sanitizers; compare independent expected output. Do not name a test passing before running it.
 
-### 對應閱讀
+### GitHub deliverables
 
-C core 筆記、Clang ASan、UT Austin FSM。
+src/, include/, tests/fixtures/, docs/spec.md, sample-output.csv, test-results.txt and README. Include build commands and architecture, supported host and limitations. Save a short terminal demo with synthetic inputs. For a personal project, write in your own words what was learned and what choices you made.
 
+### Optional target extension
+
+If already using Raspberry Pi 3B, later replace CSV adapter with a supported digital sensor adapter while preserving core/pure tests. Confirm logic voltage and interface requirements; analog sensing requires appropriate ADC/AFE. For an MCU version, record target flags, timing and bus evidence; use no actual life-safety alerts. Host model is not proof of sampling, interrupt timing or sensor accuracy.
+
+Read: [C](../C_Programming_and_Debugging.md), [embedded design](01_Embedded_System_Design.md), [verification](09_Verification_and_Reliability.md), [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html).
 
 <a id="p2"></a>
-## P2 — RM／EDF 排程分析與視覺化工具
 
-**狀態：planned｜Mac 原生｜入門至中階｜16-24 小時**
+## P2 — Rate-monotonic / earliest-deadline-first analysis and visualization
 
-### 目標
+**Status: planned. Mac native. Entry/intermediate. Estimated 16–24 hours.**
 
-把公式變成能重現 deadline miss 的工具，比較 utilization bound、response-time analysis 與模擬結果。
+### Objective and model
 
-### 工具與環境
+Create an educational scheduler simulator and exact arithmetic checker under explicit assumptions. Compare utilization bounds, response-time analysis (RTA) and simulation traces. This project develops timing reasoning, not a production operating system.
 
-Python 3；先用標準函式庫與 CSV，圖表再加入 matplotlib。
+Tools: Python 3, JSON/CSV standard library; optional matplotlib for clear timeline plots. First version single core, independent periodic tasks, integer time ticks, preemptive schedule, zero context-switch cost/interrupt cost/blocking/release jitter, D=T, synchronous offsets default zero. If supporting offset or D≠T, label valid analysis applicability accordingly.
 
-### 架構
+```mermaid
+flowchart LR
+    J["Task JSON"] --> V["Validate assumptions"]
+    V --> M["RM / EDF scheduler model"]
+    M --> D["Check deadlines and completion"]
+    D --> T["Timeline CSV and Gantt plot"]
+    V --> R["Utilization / RTA"]
+    R --> REP["Compare scope and results"]
+    T --> REP
+```
 
-Task JSON → model validator → RM／EDF engine → timeline／deadline checker → CSV 與圖。
+### Contract and event order
 
-### 輸入／輸出契約
+Each task fields id, C, T, D, offset. C≥1,T≥1, legal D and nonnegative offset. Unique task IDs. A job releases at offset+nT and needs C ticks. Deadline is absolute release+D. Tie-breaking deterministic and documented. At time t, process completed work for interval ending t, check deadlines for already released jobs due t (completion exactly at deadline succeeds), release new jobs due at t, then select ready job for interval [t,t+1). Never silently drop overdue jobs except under a stated policy.
 
-每 task：id、C、T、D、offset；第一版限定整數 ticks、單核、零 context-switch cost、D=T、無 blocking。規則不符時拒絕或明確警告。
+Output every scheduled interval (task/job/release/deadline/execution), response times for completed jobs, count of observed misses, unfinished jobs and horizon. RM tie-breaking stable by task ID at same period; EDF choose earliest deadline with deterministic documented tie-breaker. RTA's analytical assumptions need checking before compare.
 
-### 里程碑
+### Milestones
 
-1. M1：完成 C/T/D 與模型檢查；手畫兩 task 的 0-20 ticks。
-2. M2：實作 ready queue、preemption、tie-breaker、deadline check。完成邊界先檢查再釋出同時間新 job 的一致順序。
-3. M3：加入 RM bound 與 B=J=0 的 RTA，對照筆記案例。
-4. M4：輸出 timeline、response times、miss count；加入一個故意過載案例。
+1. Define task schema, validity and model assumptions; hand-draw two-task trace for ticks 0–20.
+2. Implement event ordering and ready jobs; test idle, preemption, release/deadline coincidence.
+3. Compute utilization and RM bound; RTA for B=J=0 with applicable priority/period assumptions, compare paper example.
+4. Generate side-by-side RM/EDF timeline and response/miss summary.
+5. Demonstrate harmonic utilization case and intentionally overloaded taskset; mark horizon and unfinished jobs.
+6. Compare simulation results and analytical checks, including a case where a simple sufficient bound does not decide schedulability.
 
-### 驗收標準
+### Acceptance test matrix
 
-(1,4),(1,5),(2,10) 得 R=[1,2,4]；harmonic (1,2),(2,4) 在 U=1 仍可排。過載 (3,4),(3,5) 能報 miss。模擬 horizon 與未完成 jobs 必須顯示。
+| Test | Task(s) / condition | Expected |
+| --- | --- | --- |
+| P2-T01 | (C,T)=(1,4),(1,5),(2,10), D=T | RM RTA response times [1,2,4] in priority order |
+| P2-T02 | Harmonic (1,2),(2,4) | U=1; can schedule in ideal assumptions |
+| P2-T03 | Overload (3,4),(3,5) | Report deadline miss for sufficient horizon |
+| P2-T04 | C=0 or negative T | Reject under stated schema |
+| P2-T05 | Two identical deadlines | Deterministic tie handling |
+| P2-T06 | Job finishes exactly at deadline | Not a miss |
+| P2-T07 | Taskset ending with unfinished jobs | Display pending work; don't label successful |
+| P2-T08 | Nonzero offset or different deadline | Simulate if supported; flag analytical assumptions if violated |
 
-### GitHub交付
+Include six or more tasksets, independent paper answers for representative cases, and two RM/EDF comparison charts. Plot time in simulated ticks, not measured hardware time. A finite horizon with no miss is not proof of all possible cases; RTA and other schedulability results depend on task model. On Linux VM or actual RTOS, later measure timing/jitter as separate empirical study.
 
-至少 6 組 tasksets、獨立手算答案、兩張 RM/EDF 對照圖與測試。圖軸標示 simulated time。
-
-### 可選硬體擴展
-
-可選：到 Linux VM／實體 RTOS 記錄 task timestamps，再比較 observed jitter；另列實機模型，不能混入理想模擬報告。
-
-### 能力界線
-
-有限 horizon 沒有 miss 不等於任意 task model 的全時間證明；macOS／VM wall-time 不是 hard real-time 保證。
-
-### 對應閱讀
-
-Liu-Layland 原論文、York RTA、Zephyr native_sim。
-
+Read: [RTOS/Linux](03_Embedded_Software_and_Linux.md), [Liu and Layland original scheduling paper DOI](https://doi.org/10.1145/321738.321743), [Zephyr native simulation documentation](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html), [verification](09_Verification_and_Reliability.md).
 
 <a id="p3"></a>
-## P3 — Linux 感測資料收集服務
 
-**狀態：planned｜Mac + Linux VM｜中階｜24-36 小時**
+## P3 — Linux sensor data ingestion service
 
-### 目標
+**Status: planned. Mac + appropriate Linux VM/host. Intermediate. Estimated 24–36 hours.**
 
-把 P1 資料串流變成有 framing、bounded queue、持久化與優雅關閉的 Linux service，練習 POSIX 與 concurrent programming。
+### Objective
 
-### 工具與環境
+Extend P1 stream into a Linux user-space service with framing, bounded queue, persistence, thread ownership and graceful shutdown. Distinguish receiver acceptance from durable write. Linux-only APIs run on Linux, not implicitly on macOS.
 
-M2 上 Linux ARM64 VM 作 user-space 自學；C compiler、pthread、socket、SQLite 或 append-only log。Linux-specific 部分在 VM 執行。
+Tools: Linux ARM64 VM compatible with Mac M2 for general user-space learning, C compiler, pthreads, TCP sockets, SQLite or append-only log. Course handouts or image may require x86-64; previous public course environment specified x86-64 and an ARM64 VM is only an independent learning route. Confirm ECEN 5713's current requirements.
 
-### 架構
+```mermaid
+flowchart LR
+    CLIENT["Synthetic producer"] --> TCP["TCP receiver"]
+    TCP --> F["Frame decoder and validator"]
+    F --> Q["Bounded work queue"]
+    Q --> WR["Writer thread"]
+    WR --> DB["Durable log / database"]
+    SIG["Shutdown notification"] --> CT["Stop accept, drain or discard"]
+    CT --> TCP
+    CT --> WR
+```
 
-Producer client → TCP listener → framed decoder → bounded work queue → writer thread → database；signal handler只通知退出。
+### Wire and persistence contract
 
-### 輸入／輸出契約
+Specify header layout independent of C struct padding and host endianness. Example teaching protocol: version (1 byte), flags (1 byte), payload length (two-byte big-endian), sequence (four-byte big-endian), then payload length bytes, maximum 256. Fixed header eight bytes. Input fragmentation across TCP reads legal. Reject frames whose declared lengths exceed cap, unsupported version or malformed fields; define what happens to connection on error. Define sequence scope (connection or device/boot ID), logging, duplicates and durable commit.
 
-固定長度 header 含 version、payload_len、seq，payload 上限例如 256 bytes；先定義 wire byte order。輸出接受／拒絕／重複／持久化計數。
+Acknowledge persisted record only at chosen durability boundary, not immediately upon receiving a header. An append-only log/database still needs explicit error behavior for disk full, permissions and transactions. For thread communication, mutex/condition wait with predicate loop; bounded capacity; avoid blocking application indefinitely.
 
-### 里程碑
+### Milestones and tests
 
-1. M1：先單執行緒完成 short read/write 與 framing，拒絕 oversized payload。
-2. M2：分離 receiver/writer；condition-variable wait以predicate迴圈處理。
-3. M3：加入 disconnect、慢client、queue full、disk error注入與退出流程。
-4. M4：在 Linux VM 記錄版本、測試命令與固定負載下的 latency。
+| Milestone | Implementation | Required evidence |
+| --- | --- | --- |
+| P3.1 | Single-threaded decoder with partial read/write | Every split length including 1-byte chunks |
+| P3.2 | Receiver and writer with bounded queue | Explicit ownership and condition predicate |
+| P3.3 | EOF/disconnect, slow client, full queue, disk error | Counters and no unbounded memory growth |
+| P3.4 | Shutdown signal notification and join | Document drain vs discard with actual counts |
+| P3.5 | Fixed workload benchmark | Latency distribution, correctness and environment |
 
-### 驗收標準
+| Test | Expected behavior |
+| --- | --- |
+| 1000 records fragmented into one-byte writes | Reassembled identically |
+| Multiple frames coalesced in one read | All complete frames delivered correctly |
+| Header declares oversized payload | Rejected before unbounded allocation |
+| EOF mid-frame | Incomplete frame not persisted as valid |
+| Replayed sequence | Documented duplicate policy |
+| Writer intentionally delayed | Bounded queue policy and counters |
+| Simulated disk/persistence error | Error reported, no false durable acknowledgment |
+| SIGTERM while data pending | Specified drain or counted discard, threads joined |
+| Malformed/non-ASCII text if payload is structured text | Validated per schema |
 
-分割成 1-byte chunks 仍能還原 1000 筆 records；重複 seq 有既定策略；malformed length 不造成無界配置；SIGTERM 後依規格 drain 或記錄丟棄。
+Return from signal handler without blocking or complex logging; use a chosen POSIX-safe notification mechanism and let worker perform shutdown. For a portable C example, read official platform contracts before relying on a signal API.
 
-### GitHub交付
+Deliver protocol spec, src, tests, ownership graph, at least eight integration scenarios, test log and latency distribution with version/OS/CPU/load record. Keep test bind address local unless explicitly designing a secured network deployment. Do not expose an unsecured service publicly.
 
-Protocol spec、至少 8 個 integration cases、thread ownership 圖、latency 分布與環境註記。
+Optional: move service to Raspberry Pi 3B and manage over SSH within your authorized environment, later use service manager and observe restarts. Linux driver work belongs in an appropriate disposable test environment.
 
-### 可選硬體擴展
-
-可選：同服務移到 Pi 3B，以 SSH 管理。再加 Linux service manager；driver 練習留到 disposable VM。
-
-### 能力界線
-
-正式 ECEN5713 Spring2026 公開環境仍指定 x86-64；ARM64 VM是自學路線。不得宣稱已符合當期課堂映像／工具鏈。
-
-### 對應閱讀
-
-OSTEP、Linux kernel docs、UTM、ECEN5713。
-
+Read: [OS/RTOS/Linux](03_Embedded_Software_and_Linux.md), [OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/), [Linux kernel documentation](https://docs.kernel.org/), [UTM](https://mac.getutm.app/); confirm current [ESE course listing](https://www.colorado.edu/ecee/academics/graduate-programs/professional-masters/embedded-systems-engineering-and-internet-things).
 
 <a id="p4"></a>
-## P4 — 可斷線復原的本機 IoT 管線
 
-**狀態：planned｜Mac 原生｜中階｜20-32 小時**
+## P4 — Recoverable local IoT pipeline
 
-### 目標
+**Status: planned. Mac native. Intermediate. Estimated 20–32 hours.**
 
-用虛擬裝置、MQTT broker 與儲存端，展示重送、去重、過期資料與離線 buffering，比只有 dashboard 更有工程價值。
+### Objective
 
-### 工具與環境
+Build local virtual sensor publisher, MQTT broker and idempotent storage consumer. Demonstrate outage recovery, replay, duplicates, stale data and bounded offline retention, not just a dashboard. Later add BLE or real sensor if justified.
 
-Python 3、Eclipse Mosquitto、SQLite；CLI先行，dashboard為選配。先用localhost，無需付費雲端帳號。
+Tools: Python 3, Eclipse Mosquitto, SQLite. CLI first, optional simple dashboard. Local-only broker, no paid cloud or external account required. Verify current library versions and install instructions when beginning.
 
-### 架構
+```mermaid
+flowchart LR
+    DEV["Virtual device(s)"] --> OB["Bounded offline outbox"]
+    OB --> BR["Local MQTT broker"]
+    BR --> CO["Validated consumer"]
+    CO --> DB["Idempotent SQLite storage"]
+    DB --> REP["Report and counters"]
+    BR -.->|Disconnect / reconnect| OB
+```
 
-Virtual nodes → bounded outbox → local broker → idempotent consumer → SQLite → report。BLE GATT adapter後續才做。
+### Schema and semantics
 
-### 輸入／輸出契約
+Minimum fields device_id, boot_id, seq, sample_time, value, unit, quality, schema_version. Additional reception time separate from sample time. Unique compound key (device_id, boot_id, seq); choose boot identity lifecycle and who assigns it. Store only synthetic data for first MVP. Specify valid numeric/nonfinite values, max field/message sizes, allowed units and quality codes.
 
-Schema包括 device_id、boot_id、seq、sample_time、value、unit、quality、schema_version；DB用三欄key去重。
+Outbox capacity and overflow policy explicit. Consider what happens on application restart: in-memory outbox may lose data; persistent queue needs atomic/durable update rules. Retries bounded and spaced; duplicated delivery possible. MQTT QoS 2 is a protocol guarantee within scope, not application database/actuator exactly-once processing. Database unique key + transaction can support defined idempotency. Handle expired records by policy, not silently rewriting timestamp.
 
-### 里程碑
+### Milestone plan
 
-1. M1：一個publisher與subscriber正常傳10筆，schema validation完整。
-2. M2：加入bounded outbox、retry/backoff與restart recovery。
-3. M3：停止broker 60秒後重啟；注入重複、out-of-order、過期sample。
-4. M4：輸出接受／重複／過期／丟棄報表，另做權限與TLS的測試配置。
+1. Publish and ingest ten valid records on localhost; validate schema, verify count in DB.
+2. Implement bounded outbox and explicit retransmission/reconnect/backoff; keep retry counters.
+3. Stop local broker for 60 s, restart, verify accepted/replayed record identities.
+4. Add duplicate, out-of-order, reboot, stale, malformed/oversized and full-outbox cases.
+5. Add permissions/TLS test configuration in a local environment using reviewed tools, without publishing secrets. Document what protection is and is not enabled.
+6. Generate outage/recovery time line and record maximum queue occupancy; compare expected conservation equation.
 
-### 驗收標準
+**Capacity calculation before running:** 10 records/s ×60 s outage=600 records from empty before metadata/burst margin. If capacity 400, lossless claim is impossible for that outage unless producer is explicitly stopped or external storage used. If 600 valid records return to service 30/s with continued arrivals 10/s, fluid estimate backlog drain 30 s. Measure actual timestamps and storage boundary.
 
-同key重播不增加DB record；不同boot_id的seq=0可接受；queue滿時依規格drop或block且記錄。設定capacity至少涵蓋測試期間輸入，才能主張該測試無資料遺失。
+### Acceptance tests
 
-### GitHub交付
+| Test | Observable condition |
+| --- | --- |
+| Ten normal records | Exactly expected unique persisted keys |
+| Same key repeated | Does not add another DB row under tested transaction policy |
+| New boot with seq=0 | Accepted under distinct boot ID |
+| Broker outage and recovery | All intended retained records replayed or explicit recorded loss |
+| Capacity deliberately too small | Correct overflow policy + counters; no hidden losses |
+| Out-of-order sample | Correct documented treatment |
+| Expired data | Mark/reject per age/timebase policy |
+| Restart publisher/consumer | Document whether bounded persistent state survives |
+| Invalid or oversized packet | Rejected before use |
+| Unauthorized local test | Configured access restriction observed; no secrets in repo |
 
-消息schema、broker設定（無秘密）、fault-injection腳本、DB驗證查詢、failure/recovery時間線。
+Artifacts: schema, synthetic fixtures, broker config without credentials, DB verification query, simple fault-injection scripts, accepted/duplicate/expired/drop report, recovery time line and limitations. Include explicit configuration and version. A virtual sensor is not proof of a connected physical device or radio performance. Later use Pi as gateway and a mock characteristic byte stream before live BLE; measure actual radio behavior separately.
 
-### 可選硬體擴展
-
-可選：Pi 3B做gateway，再加入BLE sensor。先mock characteristic bytes；實際radio參數與throughput另外量測。
-
-### 能力界線
-
-MQTT QoS2不等於資料庫與actuator業務恰一次；虛擬node不是已連實體的digital twin。
-
-### 對應閱讀
-
-OASIS MQTT5、Bluetooth SIG Primer、Mosquitto。
-
+Read: [IoT firmware](04_IoT_Firmware_and_Industrial_IoT.md), [MQTT 5.0 specification](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html), [Bluetooth SIG primer](https://www.bluetooth.com/bluetooth-resources/intro-to-bluetooth-low-energy/), [Mosquitto documentation](https://mosquitto.org/documentation/).
 
 <a id="p5"></a>
-## P5 — 低功耗節點能量預算工具
 
-**狀態：planned｜Mac 原生｜入門至中階｜12-20 小時**
+## P5 — Low-power node energy budget
 
-### 目標
+**Status: planned. Mac native. Entry/intermediate. Estimated 12–20 hours.**
 
-把 active/sleep/radio 狀態轉為可追查的能量與續航估計，學會不確定性、battery-side／load-side與wake-up成本。
+### Objective
 
-### 工具與環境
+Turn active/sleep/radio profiles into a reproducible energy and runtime estimate with uncertainty and defensible units. Compare batching, sensing and wake frequency. First version needs no battery, instrument or purchased board.
 
-Python 3、CSV／JSON；可選 matplotlib、KiCad schematic。第一版完全不用電池或量測儀器。
+Tools: Python 3, JSON/CSV, optional matplotlib for plots and KiCad for schematic-reading practice. Use vendor data only for specific documented assumptions, not fabricated measurements.
 
-### 架構
+```mermaid
+flowchart LR
+    S["State durations and rail currents"] --> V["Validate units & interval coverage"]
+    B["Battery, voltage, usable fraction"] --> M["Charge / energy model"]
+    V --> M
+    E["Efficiency, regulator quiescent current"] --> M
+    M --> SW["Parameter sweep / uncertainty"]
+    SW --> OUT["Runtime estimate and assumptions"]
+```
 
-State profile + voltage/efficiency assumptions → charge/energy integration → parameter sweep → sensitivity report。
+### Contract
 
-### 輸入／輸出契約
+Per state duration_ms, current_mA, rail_voltage_V, rail identifier and whether states overlap. For mutually exclusive modes, verify durations sum to period. For parallel rails, compute power/energy separately and use correct conversion efficiency; do not simply sum current at different voltages. Battery capacity and usable fraction, supply voltage, regulator efficiency and quiescent draw are independent assumptions. Positive times and valid ranges required. State whether estimate uses battery-side or load-side current.
 
-每狀態 duration_ms、current_mA、rail_voltage；互斥週期需驗證總時間。電池容量、derating、Iq、efficiency作獨立假設。
+**Reference calculation:** workbook [Low Power](05_Low_Power_Embedded_Design.md), L1 average current 159.81 µA. Assuming it is battery-side average current, 1000 mAh battery, usable 70%: 700/0.15981 hours≈4380.2 h≈182.51 days idealized. This is not measured life. Temperature, battery chemistry, cutoff, internal resistance, self-discharge, aging, burst load and conversion can change outcome.
 
-### 里程碑
+### Milestones and verification
 
-1. M1：用筆記L1手算並實作常電壓模型。
-2. M2：加入多rail與converter換算，明確標示電流在哪一側。
-3. M3：比較batching、sample period與sleep break-even。
-4. M4：對radio current與sleep leakage掃描範圍，出具低／中／高估計。
+| Step | Implement | Verify |
+| --- | --- | --- |
+| P5.1 | Constant-voltage state-weighted model | Recalculate L1 independently |
+| P5.2 | Separate rails, conversion efficiency and Iq | Dimensional consistency and comparable battery-side estimate |
+| P5.3 | Batching, sample period and transition-energy break-even | Clearly identify baseline and fixed workload |
+| P5.4 | Parameter grid for leakage, radio current/duration, capacity | Sensitivity plots, lower/central/upper scenario |
+| P5.5 | Report | Units, assumptions, source/date/conditions, measured vs modeled |
 
-### 驗收標準
+| Test | Expected |
+| --- | --- |
+| All sleep/one state | Average equals corresponding modeled current |
+| L1 scenario | 159.81 µA under stated model |
+| 1000 mAh, 70% usable, L1 battery-side current | ~182.51 modeled days |
+| Negative duration, zero period, invalid efficiency >1, zero capacity | Reject or explicitly defined special case |
+| Two rails at different voltages | Convert via power rather than raw mA sum |
+| Lower power but much longer runtime workload | Energy can be higher despite lower instantaneous watts |
+| Zero load with nonzero regulator draw | Nonzero battery current if included in model |
+| Doubled radio frequency | Recompute duty ratio/energy, do not simply double whole-node current |
 
-L1平均159.81µA；1000mAh×70%模型約182.51天。輸入負時間、效率>1、零容量等須拒絕；圖表不能標成實測續航。
+A sensitivity chart should show how changing one variable while holding agreed assumptions affects estimate. Record when model stops being valid. Do not report an impressively precise multi-year runtime without real capacity/leakage evidence.
 
-### GitHub交付
+Deliver Assumptions.md, units/validation tests, input data and its vendor/reference sources, two alternative profiles, sensitivity plots and independent arithmetic checks. Optional later: measure suitable low-voltage development board with supported equipment and supervision; log instrument bandwidth/range and integrate waveform with units. Pi 3B is not a substitute for evaluating ultra-low-power MCU behavior. No PCB DFM/EMI/battery safety claim from a schematic.
 
-Assumptions.md、資料來源欄、單位檢查、sensitivity圖、兩方案比較與反例「功率低但能量高」。
-
-### 可選硬體擴展
-
-可選：MCU開發板與足夠bandwidth的current measurement equipment。量測waveform後匯入模型，解釋誤差；Pi3B不作超低功耗MCU替身。
-
-### 能力界線
-
-忽略self-discharge／temperature的多年估計不可靠。KiCad示意不是已通過DFM、EMI或電池安全驗證的PCB。
-
-### 對應閱讀
-
-TI SSZTA01、TI thermal note、KiCad。
-
+Read: [Electronics & Signals](../Electronics_and_Signals.md), [Low Power, PCB & SI](05_Low_Power_Embedded_Design.md), [TI low-power MCU article](https://www.ti.com/document-viewer/lit/html/sszta01), [KiCad docs](https://docs.kicad.org/).
 
 <a id="p6"></a>
-## P6 — 感測雜訊與馬達 PI 控制模擬器
 
-**狀態：planned｜Mac 原生｜中階｜18-30 小時**
+## P6 — Sensor noise and generic feedback-process simulator
 
-### 目標
+**Status: planned. Mac native, software-only MVP. Intermediate. Estimated 18–30 hours.**
 
-結合校正、量化、filter、encoder與plant model，觀察latency、saturation與anti-windup如何影響速度控制。
+### Objective
 
-### 工具與環境
+Combine calibrated synthetic data, quantization, filtering, encoder measurement concepts and generic process dynamics to observe delay, saturation and recovery. A software model teaches control theory, not commissioning an actual motor. This project may use the open educational DC motor model for steady-state analysis, and normalized first-order plant for feedback exercises. It does not include actuation of real equipment.
 
-Python 3、NumPy／SciPy／matplotlib；最初可用標準函式庫完成簡化Euler模型。無需MATLAB授權或motor。
+Tools: Python 3, standard library initially; optional NumPy/SciPy/matplotlib for numerical work. No MATLAB, board or motor required.
 
-### 架構
+```mermaid
+flowchart LR
+    R["Synthetic reference"] --> E["Compute error"]
+    E --> PI["Discrete PI model"]
+    PI --> L["Clamp / saturation"]
+    L --> P["Generic mathematical process"]
+    P --> S["Synthetic noisy sensor"]
+    S --> F["Calibration and filter"]
+    F --> E
+    P --> LOG["Record truth and control"]
+    F --> LOG
+```
 
-Setpoint → discrete PI → saturated driver model → DC motor differential equations → noisy sensor/encoder → filter → feedback。
+### Input/output contract
 
-### 輸入／輸出契約
+Deterministic random seed, sample interval, model parameters and units, input/reference sequence, saturation bounds, calibration/quantization/filter parameters; for generic open-loop motor example use published educational J,b,K,R,L assumptions. Output time, true state, synthetic measurement, estimate, control, error, integral, validity and metadata. Distinguish physical units of an open-loop educational model from normalized arbitrary closed-loop model.
 
-固定seed、dt、motor parameters、supply limit、load torque、Kp/Ki；輸出time、omega、current、u、error、integral與quality。
+Start with [signals examples](examples/signals) as learning references: aliasing, rolling means, fixed-point, filtering and software-only feedback. Design your own simulation and compare to independent calculations. In any model, separate the controller from the plant; assigning output equal to desired is not a plant simulation.
 
-### 里程碑
+### Milestone plan
 
-1. M1：先跑open-loop，對照解析steady-state 0.0999001rad/s的公開模型。
-2. M2：加入quantization、noise、encoder window與校正。
-3. M3：加入PI，分開測無／有anti-windup、load step與sensor timeout。
-4. M4：dt減半做收斂比較，記錄overshoot、settling time、steady error與飽和時間。
+1. Derive steady-state generic educational motor model (no-load reference ≈0.0999001 rad/s at V=1 for published parameters) or first-order normalized step solution; verify software-only numerical model against analytical result.
+2. Add synthetic measurement, offset and quantization; verify known units and clipping. Explore encoder count/window arithmetic independently.
+3. Compare one or more causal filters for noise and event/test-step latency. Add invalid/stale sample handling.
+4. Compare PI with and without conditional integration in a normalized first-order plant with unreachable setpoint then reachable setpoint, explicit saturation.
+5. Reduce numerical time step and compare response metrics; if controller period is held fixed separately, state that. Measure overshoot, finite-observation settling, steady error and saturation time under model.
+6. Report assumptions, random seed, reference, CSV, figures and failure cases.
 
-### 驗收標準
+### Acceptance tests
 
-零負載open-loop長時間結果與解析值相符（先訂例如1%容差）；dt減半結果收斂；故意大setpoint可展示windup差異。性能目標先設計後量測，不預填「已達成」。
+| Case | Planned evidence |
+| --- | --- |
+| Analytical open-loop baseline | Steady modeled result within a predeclared tolerance (e.g. 1%) for stated context |
+| Known raw-to-units conversion | Output exact/within tolerance with units |
+| Sensor sample invalid / timeout | Explicit quality status and model response |
+| Signal step and noise comparison | Same seed and input, report RMSE and delay |
+| Deliberate unreachable setpoint | Output remains bounded; compare integral and recovery |
+| Smaller numerical step | Document convergence or discrepancy; no false stability claim |
+| Disturbance / reference change | Record transient without conflating with sensor's own response |
+| Out-of-range calibration or quantization | Explicit error/clip and interpretation |
 
-### GitHub交付
+Deliver source, independent reference, assumptions and parameter units, seeds, CSV, at least four informative comparison plots or panels, three specified fault cases and actual observed result record. If a future supervised, benign low-voltage fan/motor course lab is appropriate, use only supported educational equipment with qualified instructor approval; hardware design, electrical protection and mechanical constraints are separate work. This guide neither recommends hardware parameters nor claims physical stability or safety.
 
-Model assumptions、parameter units、seed、CSV、至少四張response比較圖、三個failure cases。
-
-### 可選硬體擴展
-
-可選：低電壓motor、driver、encoder、獨立限流電源、MCU與保護。先確認stall current、mechanical limits，GPIO只作控制。
-
-### 能力界線
-
-線性模型省略非線性與真實driver；穩定的simulation不是硬體穩定性保證。這也不是EV inverter或高電壓實作。
-
-### 對應閱讀
-
-Michigan CTMS、Analog Devices MT-001、UT ADC。
-
+Read: [Electronics, Sensors and Feedback](../Electronics_and_Signals.md), [Michigan CTMS generic motor model](https://ctms.engin.umich.edu/CTMS/?example=MotorSpeed&section=SystemModeling), [Analog Devices MT-001](https://www.analog.com/media/en/training-seminars/tutorials/MT-001.pdf).
 
 <a id="p7"></a>
-## P7 — RTL 串流處理與 FIFO 驗證
 
-**狀態：planned｜Mac 原生 simulation｜中階至進階｜24-40 小時**
+## P7 — RTL stream processing and FIFO verification
 
-### 目標
+**Status: planned. Mac-compatible simulator. Intermediate/advanced. Estimated 24–40 hours.**
 
-用可重現testbench驗證saturating adder、ready/valid與FIFO，學會waveform與cycle-level正確性。
+### Objective
 
-### 工具與環境
+Develop a small RTL streaming datapath with explicitly timed valid/ready protocol, saturating arithmetic and a bounded synchronous FIFO. Verify ordering, reset and backpressure using independent reference and reproducible testbench.
 
-SystemVerilog、Verilator、C++或支援的SV testbench；Python golden model。先選一套測試架構並固定版本。
+Tools: SystemVerilog, Icarus Verilog or Verilator supported by chosen environment, Python golden model, simulator waveform viewing. Start with one supported toolchain and record version. The repository's [RTL lab](examples/rtl) is a tested instructional reference of four modules with testbench, not a completed integrated P7 personal project. In particular the reference FIFO depth is four; P7 target depth sixteen is a separate implementation.
 
-### 架構
+```mermaid
+flowchart LR
+    SRC["Testbench source"] --> ST["Ready/valid register stage"]
+    ST --> ADD["8-bit saturating add"]
+    ADD --> FIFO["Depth-16 synchronous FIFO"]
+    FIFO --> SINK["Consumer with backpressure"]
+    SRC --> REF["Independent scoreboard"]
+    SINK --> REF
+    REF --> TEST["Expected vs observed transfers"]
+```
 
-Source driver → ready/valid stage → saturating adder → synchronous FIFO → sink scoreboard。
+### Interface contract
 
-### 輸入／輸出契約
+Two unsigned eight-bit operands per accepted input; eight-bit saturated result min(a+b,255). Accept only on agreed active edge with both valid and ready. Hold offered payload/valid stable until accepted. Define latency, reset polarity and cancellation, output timing, depth convention, empty/full, simultaneous push/pop, backpressure and memory collision policy. Choose a conservative FIFO design before optimizing. Full and empty use prior occupancy under specified model. Do not equate the local educational interface to all AXI channel requirements.
 
-8-bit operands、valid、ready、reset；output有8-bit saturated sum。FIFO depth先固定16，明訂同時push/pop與reset丟棄。
+### Implementation milestones
 
-### 里程碑
+1. Combinational saturating adder. Independent exhaustive 65,536 pair reference; verify expected output width.
+2. Registered or elastic stage. Explain old-state update semantics; check stall stability and simultaneous consume/replace.
+3. Depth-16 FIFO with reference deque/scoreboard not duplicating internal pointers. Check ordering across wrap.
+4. Integrate datapath. Randomized valid/ready with valid data held on stall; verify each accepted input maps to expected result order.
+5. Reset while partially full and full; check defined cancellation and restarting. Inject deliberately wrong arithmetic or pointer logic in a temporary test copy and verify tests report failure.
+6. Save deterministic seeds, short failing trace when applicable, waveforms, commands and tool version.
 
-1. M1：純組合adder，全部65536對輸入與golden比較。
-2. M2：加pipeline valid，逐cycle比較預期latency。
-3. M3：加FIFO與random backpressure，assert stall時資料穩定。
-4. M4：注入reset、full／empty邊界；保存seed、waveform與最小failure trace。
+### Acceptance
 
-### 驗收標準
+| Test | Required |
+| --- | --- |
+| All 65,536 operand pairs | No discrepancy against min(a+b,255) |
+| Boundary sums 254,255,256,510 | Saturation correct |
+| Stalls of variable duration | Output payload and valid remain stable when required |
+| Empty/full, simultaneous accept/pop | Occupancy and flags follow specified policy |
+| Wrap with distinct data | Queue order preserved |
+| At least 10,000 accepted streamed transactions | Scoreboard matches all observed outputs; check pending queue |
+| Reset at partial/full occupancy | Defined flush, no pre-reset record erroneously emitted |
+| Negative control | Intentional bug produces nonzero failure or explicit assertion |
+| Clean rerun | Same seed produces reproducible result |
 
-65536組adder結果通過；至少10000個已接受transaction順序一致、無重複／遺失。計數只在ready&&valid時增加；reset後預期佇列同步清除。
+Do not count cycles as accepted transactions. Record offered, accepted, delivered, reset-discarded and pending separately. E.g. accepted=delivered+pending+explicit reset discards under a no-other-loss contract. Keep functional assertions separate from target timing claims. If using waveform screenshots, annotate the expected edge and handshake values.
 
-### GitHub交付
+Deliver rtl/, tb/, golden/, commands, test summary, protocol/latency specification and key waveforms. For an optional board stage confirm school device/tool support and borrow approved hardware if possible; synthesize, constrain clocks/I/O, run STA and board tests separately. Do not infer analog metastability, pin voltage or timing closure from RTL simulation. Do not call a synchronous FIFO asynchronous.
 
-rtl/、tb/、golden/、工具版本、測試summary、關鍵波形與介面規格。
-
-### 可選硬體擴展
-
-可選：確認校方支援FPGA與工具後做synthesis／STA／board test；先借板。Mac simulator成功不表示能原生產生任意FPGA bitstream。
-
-### 能力界線
-
-同步FIFO不當作async FIFO。RTL模擬不能驗證analog metastability、pin voltage或board timing。
-
-### 對應閱讀
-
-AMD UG901／UG949、Verilator、Logic Design筆記。
-
+Read: [Logic/FPGA](../Logic_Design.md), [AMD synthesis guide](https://docs.amd.com/r/2023.2-English/ug901-vivado-synthesis/Always-Procedures), [AMD CDC guide](https://docs.amd.com/r/2024.1-English/ug949-vivado-design-methodology/Clock-Domain-Crossing), [Verilator installation](https://verilator.org/guide/latest/install.html).
 
 <a id="p8"></a>
-## P8 — 可重建的 Embedded Linux 映像
 
-**狀態：planned｜Linux build host + QEMU｜進階，選做｜30-50 小時**
+## P8 — Rebuildable Embedded Linux image
 
-### 目標
+**Status: planned. Linux build host and QEMU. Advanced/optional. Estimated 30–50 hours.**
 
-將P3服務加入最小Linux映像，保存建置配置與啟動證據；學會toolchain、kernel、rootfs、package與系統更新責任。
+### Objective
 
-### 工具與環境
+Integrate the P3 service into a minimal supported Linux image with versioned build config, toolchain/kernel/rootfs provenance and boot/integration evidence. Learn what makes a system rebuildable and how deployment changes differ from application edits.
 
-Linux build host、Buildroot、QEMU；優先遵循target官方defconfig。M2可先評估Linux VM，x86-64-only流程則用可用的遠端x86-64 host。
+Tools: Linux build host, Buildroot, QEMU, target-supported defconfig. Evaluate Mac M2 VM RAM/disk first; if exact toolchain requires x86-64, use supported campus/available remote environment rather than assuming native compatibility or purchasing a new machine.
 
-### 架構
+```mermaid
+flowchart LR
+    CFG["Pinned release, defconfig and external tree"] --> BUILD["Linux build host"]
+    BUILD --> K["Kernel and target toolchain"]
+    BUILD --> FS["Root filesystem and packages"]
+    K --> G["QEMU guest"]
+    FS --> G
+    G --> APP["P3 service"]
+    APP --> T["Host-side integration tests"]
+    BUILD --> MAN["Manifest and build logs"]
+```
 
-Versioned config + source hashes → build host → toolchain/kernel/rootfs → QEMU guest → P3 service → host integration tests。
+### Inputs/outputs and staged plan
 
-### 輸入／輸出契約
+Inputs: chosen Buildroot version/config, verified source hashes, target boot setup, external tree/package recipe, overlay with no private secrets, service start configuration, tests. Outputs: image files locally or permitted artifact storage, manifest/checksums, exact build and boot commands, logs, expected/actual test results. Do not put large generated build/cache trees in public Git.
 
-Pinned Buildroot release、defconfig、external tree、package recipe、rootfs overlay；output為映像、manifest、boot log與test results。
-
-### 里程碑
-
-1. M1：未改動的受支援QEMU target啟動到shell，保存完整命令。
-2. M2：用BR2_EXTERNAL整理自訂package與設定，不手改生成target目錄作唯一來源。
-3. M3：加入P3服務與啟動配置，從host測試網路與持久化策略。
-4. M4：乾淨build directory重建並重跑功能測試；檢查licenses與source provenance。
-
-### 驗收標準
-
-乾淨重建可開機且通過同一組P3 smoke tests；有版本與checksum manifest。若未控制所有timestamps等因素，只主張功能可重建，不主張bit-for-bit reproducible。
-
-### GitHub交付
-
-defconfig、external-tree/、build notes、boot log、manifest、failure recovery design。不要把大型build cache推上GitHub。
-
-### 可選硬體擴展
-
-可選：換成Pi3B的明確supported configuration，另外驗證boot與peripherals；A/B更新先做檔案模型再做實機。
-
-### 能力界線
-
-耗時與disk使用取決於config；不預設你的RAM足夠。不更換Mac也可用校方／遠端host，但資源可用性與費用需開始前確認。
-
-### 對應閱讀
-
-Buildroot manual、QEMU Arm docs、ECEN5713。
-
-## 12週安排範例
-
-這是開始後的相對週次，並非承諾在固定日期前完成。若每週時間不足，延長週期即可。
-
-| 週 | 重點 | 必交證據 |
+| Step | Task | Acceptance |
 | --- | --- | --- |
-| 1–2 | P1規格、C core、unit tests | fixtures與測試log |
-| 3–4 | P1 replay／fault cases，P2手算與模型 | demo＋RTA報告 |
-| 5–6 | P4 localhost正常路徑與schema | 訊息與DB查詢 |
-| 7–8 | P4斷線／去重／過期資料 | fault recovery時間線 |
-| 9 | P5功耗預算 | assumptions＋敏感度圖 |
-| 10 | P6 open-loop與校正，或P7 adder | 與獨立模型對照 |
-| 11–12 | 選定一個主作品整理與補測 | README、架構、復現命令、已知限制 |
+| P8.1 | Boot unmodified supported QEMU target | Shell and recorded boot command |
+| P8.2 | Configure BR2_EXTERNAL and package recipe | Rebuild without handwritten changes to generated target dir |
+| P8.3 | Add P3 service and config | Starts with specified behavior in guest, safe host network test |
+| P8.4 | Verify persistence/error policy | Guest reboot/error scenarios tested |
+| P8.5 | Clean build directory rebuild and retest | Same defined functionality and recorded toolchain/config |
+| P8.6 | License/source provenance and documentation | Manifest, known limits, failure recovery plan |
 
-P3/P8可替換上述後半段作Linux主線；不要在短期同時啟動所有主線。
+Bit-for-bit reproducibility requires controlling timestamps, toolchain and other nondeterministic inputs; matching boot behavior and tests is functional rebuildability, not byte-for-byte identity. If checksums differ, investigate documented causes and avoid broad claim. Build time and disk vary by target config; measure actual consumption and check availability before starting.
 
-## 硬體採購延後決策
+Optional Pi3B target if specifically supported, validate boot and interfaces separately. A/B update concepts may be modeled with files/config first. Do not modify a critical production system or device bootloader as an initial project.
 
-先使用現有MacBook Air M2，P1/P2/P4/P5/P6/P7 MVP不要求新增硬體。需要Linux時評估可用RAM／磁碟再建VM；不預設你的機器有16GB。現有Pi3B優先作P3/P4 gateway，MCU、FPGA、motor與量測儀器等到選定課堂／專案再核對型號與電氣條件，不在此捏造即時價格。
+Read: [Buildroot manual](https://buildroot.org/downloads/manual/manual.html), [QEMU system Arm documentation](https://www.qemu.org/docs/master/system/target-arm.html), [OS/RTOS/Linux](03_Embedded_Software_and_Linux.md), [ESE course listing](https://www.colorado.edu/ecee/academics/graduate-programs/professional-masters/embedded-systems-engineering-and-internet-things).
 
-## 完成作品時的README模板
+<a id="p9"></a>
 
-Problem → Requirements → Architecture → Setup（工具版本）→ Run → Tests → Results（環境與單位）→ Limitations → Planned extensions → References。
+## P9 — Optional wearable motion logger and quality-aware analytics
 
-不要只放一張成功截圖；保留一個故障案例和修復後的證據。之後開始實作時，先報P編號，我們再從環境、最小版本到測試逐步完成。
+**Status: planned, optional integration project. Host first; hardware later if appropriate. Advanced. Estimated 35–60 or more hours based on existing completed components.**
+
+### Objective
+
+Integrate measurement validity, timestamps, buffered firmware, deterministic processing, low-energy estimates and resilient communication into one coherent motion-data pipeline. Use synthetic or properly authorized non-sensitive motion data. This is an engineering learning prototype, not a medical, diagnosis, tracking or personal surveillance device.
+
+```mermaid
+flowchart LR
+    S["Synthetic IMU samples"] --> V["Validate units, time, quality"]
+    V --> W["Bounded window / filter"]
+    W --> FEAT["Features and simple event baseline"]
+    FEAT --> LOG["Event + sample identity"]
+    LOG --> OB["Bounded outbox"]
+    OB --> DB["Local storage"]
+    POW["Modeled power profiles"] -.-> W
+    POW -.-> OB
+    MET["Test metrics"] -.-> V
+    MET -.-> DB
+```
+
+### MVP contract and evidence
+
+Sample fields time, seq, acceleration vector in declared unit, angular-velocity vector optional, valid, frame orientation/coordinate convention, quality. A deterministic synthetic scenario changes motion state between stationary and controlled motion; define independent ground truth. First baseline might use feature variance or threshold with explicit windowing, no ML needed. If adding a classifier later, separate training/validation/test datasets and report preprocessing/normalization.
+
+A window is not all history; choose duration, sample rate and capacity. Example assumed 100 Hz, one second window: 100 records; at 12 data bytes/record =1200 bytes raw payload, plus time/quality/metadata and other memory. This is a model budget. State handling of loss, nonuniform interval, warm-up, saturation and stale input.
+
+| Milestone | Evidence required |
+| --- | --- |
+| P9.1 | Synthetic dataset contract + independent labeled test scenarios |
+| P9.2 | Parser/ring/feature unit tests derived from P1 |
+| P9.3 | Compare baseline features/filter delays and invalid input |
+| P9.4 | Model acquisition/task response and bounded buffer using P2 |
+| P9.5 | Offline/outbox replay and duplicate handling using P4 |
+| P9.6 | Energy scenarios using P5 with assumptions and sensitivity |
+| P9.7 | Controlled end-to-end host integration, final reproducible report |
+| P9.8 | Optional target-only extension, actual sensor acquisition and power observations separately labeled |
+
+Evaluate output correctness and failure recovery, event timing, precision/recall or other appropriate defined metrics on independent scenarios, data loss, memory and CPU budget, modeled energy. Include simple baseline. A model trained on synthetic data cannot establish real-user motion recognition accuracy. Human participant data collection may require consent and institutional approval; do not include personally identifying data or infer medical outcomes.
+
+Deliver architecture diagram, documented schema and test criteria, reference model/preprocessing tests, firmware/host build, synthetic fixtures, failure logs, power assumptions, end-to-end demonstration, evidence labels and future work. Use target hardware later only after interface and tools are verified.
+
+Read: [Wearable Systems and Embedded AI](10_Wearable_Systems_and_Embedded_AI.md), [Verification and Reliability](09_Verification_and_Reliability.md), [Graduate Curriculum and Electives](11_Graduate_Curriculum_and_Electives.md).
+
+## 3. Example 12-week progression
+
+Relative study weeks, not a promise to finish by a particular date. Estimates are original rough hours; active classes may alter pace. Focus on one main artifact rather than opening all projects.
+
+| Weeks | Main focus | Evidence to keep |
+| --- | --- | --- |
+| 1–2 | P1 spec, C core, unit tests | Limiting cases, expected/observed output |
+| 3–4 | P1 replay and P2 hand calculation/simulator | Demo and analysis vs simulation |
+| 5–6 | P4 localhost normal path, schema | Message and persisted-key query |
+| 7–8 | P4 outage, deduplication, stale data | Recovery trace and counters |
+| 9 | P5 energy budget | Assumptions and sensitivity |
+| 10 | P6 open-loop/calibration or P7 adder | Independent reference checks |
+| 11–12 | Polish one flagship project and add missing tests | Build/run instructions, architecture, limitations |
+
+If Linux specialization is the priority, substitute P3 then P8 for the later sequence. If coursework is intense, stretch the schedule. Avoid doing six partial projects with no working, explained artifact. A smaller project with a rigorous reference model, robust tests and reproducibility is often more educational than a sprawling incomplete system.
+
+## 4. Hardware purchasing decision
+
+Use your existing Mac first. P1, P2, P4, P5, P6 and P7 MVPs do not require new hardware. Verify RAM/storage for Linux build VM before configuring it. Raspberry Pi 3B can support selected gateway/Linux user-space projects, but it is not equivalent to a low-power Cortex-M MCU. Later confirm course-specific equipment/toolchain; borrow when available before spending. No current prices, device compatibility, university loan availability or license guarantees are asserted here.
+
+## 5. Final README template for your own project
+
+Use a concise English README; the aim is clear, factual evidence rather than promotional prose. Keep technical terms readable and define abbreviations on first use.
+
+```text
+# Project title
+One sentence: problem, scope, implementation status.
+
+## Requirements
+Inputs, outputs, timing, capacity, invalid behavior, assumptions.
+
+## Architecture
+Block diagram and module ownership.
+
+## Setup
+OS, compiler/tool versions, dependencies and exact configuration.
+
+## Build and run
+Commands that actually work on specified setup.
+
+## Tests
+Case IDs, normal/boundary/failure cases and commands.
+
+## Results
+Actual results, metrics with units, environment and dates.
+Separate reference model, simulation, host and target evidence.
+
+## Known limitations
+What has not been measured or is outside model scope.
+
+## Planned extensions
+Useful next milestones, explicitly uncompleted.
+
+## References and acknowledgements
+Primary sources, reused teaching material and your original changes.
+```
+
+Principle: keep at least one example of a fault, reproduced failure, fix and regression test. Avoid uploading keys, private data, course-prohibited solutions or copyrighted materials. For team/course work, follow collaboration and academic-integrity requirements. Demonstrate your own reasoning, implementation and testing; credit reference examples appropriately. Do not claim generated teaching material as work you personally completed.
+
+### A simple results table to fill after doing a project
+
+| Measurement / check | Baseline | New result | How verified | Scope / limitation |
+| --- | --- | --- | --- | --- |
+| Build | Pending | Pending | Exact command | Target/tool version |
+| Correctness | Pending | Pending | Named test / independent reference | Inputs tested |
+| Timing | Pending | Pending | Clock/instrument/workload | Host or target |
+| Resource / energy | Pending | Pending | Model or measurement | Explicit assumptions |
+| Failure handling | Pending | Pending | Fault injection, log | Tested conditions |
+
+No project is marked complete merely because these specifications are written, or because the referenced learning examples already pass. Finish the user's own small milestones, then decide together which planned project to extend.
