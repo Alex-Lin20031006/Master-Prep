@@ -201,3 +201,18 @@ P1先在原生Mac做C core；P3在Linux VM做network service；P8再做Buildroot
 | S6 | [ECEN5713公開課程頁](https://sites.google.com/colorado.edu/ecen5713/home) | 進階課範圍與歷史host要求 |
 
 這裡的例題與C core為自編；大型project、driver、OTA部署為planned。
+
+## 7. 實作深化｜從入門 C 到可替換 platform adapter
+
+如果只會簡單變數、迴圈，暫時不進 kernel driver。先做 [C / C++ 實作基本功](../C_Programming_and_Debugging.md)，熟悉 C17、陣列／指標、函式契約、scope/lifetime、分檔、Git、CMake 與 testing。用 [host_stats_lab.c](examples/host_stats_lab.c) 學設計 status/out parameter 與錯誤時不改寫輸出。
+
+**原創題 S9：** 用 read() 讀取一個 byte stream 的固定長度 12 byte frame，三次收到 5、4、3 bytes。第一次只累積 5、第二次共9，尚不能解析；第三次累積12，才是一個完整 frame。若第四次讀取為0需按 stream EOF contract 處理；不能將每次 short read 當「資料錯誤」。若自訂訊息包含 length 欄位，先驗證長度與 overflow，才等待 payload。
+
+| 平台練習 | 建議證據 |
+| --- | --- |
+| Native Mac C/C++ | clang/cc 版本、測試通過、header contract |
+| Linux VM service | short read / EINTR / EAGAIN、錯誤回報、輸出與 log |
+| Embedded Linux image | Buildroot version、board config、ABI、rootfs 復原步驟 |
+| 實板 driver | 實際 device、datasheet、bus trace 與 timing |
+
+閱讀 [OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/) 與 [Buildroot](https://buildroot.org/downloads/manual/manual.html)，再看 [驗證與可靠性](09_Verification_and_Reliability.md)。C lab 已在 Linux GCC14.2 host tests 執行；此處 stream/VM/driver 練習為待實作。
