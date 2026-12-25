@@ -21,7 +21,7 @@
 10. [Modular C, CMake and Git](#10-modular-c-cmake-and-git)
 11. [Modern C++ for embedded development](#11-modern-c-for-embedded-development)
 12. [Rolling statistics and firmware interfaces](#12-rolling-statistics-and-firmware-interfaces)
-13. [Technical English and interview preparation](#13-technical-english-and-interview-preparation)
+13. [Engineering comprehension review](#13-engineering-comprehension-review)
 14. [Sources and learning checklist](#14-sources-and-learning-checklist)
 
 ## 1. Think like a systems engineer
@@ -597,34 +597,9 @@ An O(N) model recomputes the sum using the latest N values. An O(1) model tracks
 
 This reference exercise is single-threaded. An ISR/task or multiple-producer implementation requires appropriate synchronization, ownership, publication ordering and bounded operations. Do not label a normal rolling buffer lock-free without demonstrating the actual concurrency contract.
 
-## 13. Technical English and interview preparation
+## 13. Engineering comprehension review
 
-| Term | Definition |
-| --- | --- |
-| Precondition | Requirement before a function is called |
-| Invariant | Property that remains true at designated program points |
-| Boundary case | Input at or near the allowed limit |
-| Out of bounds | Outside the valid index range |
-| Reproducible | Possible to repeat using documented steps |
-| Regression test | Check that previously correct behavior still works |
-| Ownership | Responsibility for a resource |
-| Lifetime | Period during which an object exists |
-| Dereference | Access the object through a pointer |
-| Accumulator | Variable holding a running aggregate |
-| Wraparound | Return from the last position to the first |
-| Undefined behavior | Behavior on which the language places no requirements |
-
-Practice aloud:
-
-- "I validate the sample count before accessing the buffer."
-- "I used a fixed-size array to bound memory consumption."
-- "The function rejects empty input instead of dividing by zero."
-- "I tested the full-buffer transition and compared the running sum against a reference implementation."
-- "The unit tests ran on the host; hardware timing has not yet been verified."
-
-**Interview prompts:** Why cast before division? Why does sizeof not recover the length of an array parameter? What does volatile guarantee and not guarantee? How do you distinguish a FIFO from a rolling average? How would you reproduce a reported failure?
-
-Do not claim the teaching example is your own implementation. Explain the decisions you personally made and point to actual commits and tests.
+Before starting the next workbook, explain the design in your own words: why the conversion to floating point occurs before division; why sizeof cannot recover an array parameter's length; why a boundary test must preserve the output after failure; and why a FIFO differs from a rolling window. Draw the memory and data flow, and rerun the test that demonstrates each claim. Record your own design decisions and limitations in Git.
 
 ## 14. Sources and learning checklist
 
@@ -648,6 +623,6 @@ Checkpoints:
 - [ ] Test an independently written module on valid and invalid cases.
 - [ ] Build and run tests using CMake and at least two configurations.
 - [ ] Make clear Git commits with test evidence.
-- [ ] Explain the next rolling-buffer design in English.
+- [ ] Explain and test the next rolling-buffer design independently.
 
 The linked C17 statistics example has previously passed host debug, optimized and sanitizer testing. The new illustrative snippets are subject to the stated assumptions; host tests do not validate hardware. Keep a record of any additional tests you personally execute, including compiler version and configuration.
