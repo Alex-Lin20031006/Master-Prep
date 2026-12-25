@@ -473,7 +473,7 @@ Acceptance criteria: no invalid record is dereferenced beyond its bounds; duplic
 ## 12. Open standards, official references, and scope
 
 - [CU ECEE graduate course catalog](https://catalog.colorado.edu/graduate/colleges-schools/engineering-applied-science/programs-study/electrical-computer-and-energy-engineering/) and [ECEN course descriptions](https://catalog.colorado.edu/courses-a-z/ecen/): ECEN 5823 embedded firmware scope.
-- [Bluetooth SIG LE Primer](https://www.bluetooth.com/bluetooth-le-primer/) and [GATT specification](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v6.3/out/en/host/genericattribute-profile-gatt-.html): BLE roles, attribute procedures and supported behaviors; select actual stack/core version for implementation.
+- [Bluetooth SIG LE Primer](https://www.bluetooth.com/bluetooth-le-primer/) and [GATT specification](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v6.3/out/en/host/generic-attribute-profile--gatt-.html): BLE roles, attribute procedures and supported behaviors; select actual stack/core version for implementation.
 - [RFC 9293: TCP](https://www.rfc-editor.org/rfc/rfc9293.html), [RFC 768: UDP](https://www.rfc-editor.org/rfc/rfc768.html), [RFC 8446: TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): transport and channel security specifications.
 - [OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html): protocol flows, QoS, session state, retained messages and Will.
 - [NISTIR 8259A](https://csrc.nist.gov/pubs/ir/8259/a/final) and [NISTIR 8259 Rev. 1](https://csrc.nist.gov/pubs/ir/8259/r1/final): IoT device security capabilities and manufacturer activities.
