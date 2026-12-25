@@ -955,7 +955,7 @@ Attempt before expanding. State assumptions, show units, and check that input an
 | [MIT lecture: Convolution](https://ocw.mit.edu/courses/6-003-signals-and-systems-fall-2011/resources/lecture-8-convolution/) and [Sampling](https://ocw.mit.edu/courses/6-003-signals-and-systems-fall-2011/resources/lecture-21-sampling/) | Direct derivation and illustrations from the public course |
 | [UT Austin embedded systems](https://users.ece.utexas.edu/~valvano/Volume1/IntroToEmbSys/) | Sensor data acquisition, GPIO, ADC, timers and embedded control |
 | [UT Austin ADC chapter](https://users.ece.utexas.edu/~valvano/mspm0/ebook/Ch7_ADC.htm) / [Data Acquisition](https://users.ece.utexas.edu/~valvano/Volume1/E-Book/C14_ADCdataAcquisition.htm) | Acquisition models and platform-specific examples |
-| [NXP UM10204 rev. 7.0](https://www.nxp.com/docs/en/user-guide/UM10204.pdf) | I²C electrical levels, timing and transfer conditions |
+| [NXP UM10204 rev. 7.0](https://www.nxp.com/docs/en/user-guide/UM10204.pdf) ([identical revision hosted on NXP Community](https://community.nxp.com/pwmxy87654/attachments/pwmxy87654/other/18306/1/UM10204_I2CSpec.pdf?inline=true)) | I²C electrical levels, timing and transfer conditions |
 | [TI low-power MCU article](https://www.ti.com/document-viewer/lit/html/sszta01) | Clock and duty-cycle energy considerations |
 | [Analog Devices MT-001](https://www.analog.com/media/en/training-seminars/tutorials/MT-001.pdf) | Derivation of ideal ADC quantization SNR under stated assumptions |
 | [Analog Devices Types of ADCs and DACs](https://www.analog.com/en/resources/technical-articles/types-of-adcs-and-dacs.html) | Acquisition/settling and converter categories |
