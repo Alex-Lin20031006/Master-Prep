@@ -1,29 +1,51 @@
 # Master-Prep
 
-**A practical graduate-level preparation library for embedded systems, firmware, and hardware–software engineering.**
+**A practical graduate-level preparation library for embedded systems, firmware, wearable devices and hardware–software engineering.**
 
-This repository is an independent learning resource, not an official university syllabus. Its purpose is to turn theory into skills that can be demonstrated in reproducible projects and explained in technical interviews. The English-language consolidation is in progress on this study branch; earlier editions are retained in Git history.
+An independent, English-language learning resource built around clear explanations, original worked examples, diagrams, exercises and reproducible implementations. This is not an official university syllabus, a completed personal portfolio, or evidence of real-device testing. Closely related subjects are integrated; the earlier editions remain available in Git history.
 
 ## Start here
 
-If implementation experience is limited, start with [Computing Foundations, C/C++ and Firmware Development](C_Programming_and_Debugging.md). Work through one example at a time: predict, implement, run, debug, explain. Do not jump directly to multiple hardware boards or advanced projects without being able to build and test a small C program.
+Begin with [Computing Foundations, C/C++ and Firmware Development](C_Programming_and_Debugging.md) if implementation experience is limited. Work one example at a time: predict, implement, run, debug and explain. Use the independent project specifications only after you understand the corresponding fundamentals.
 
-| Stage | Study notebook | What you should be able to demonstrate |
+### Integrated workbooks
+
+| Stage | Workbook | What you should be able to demonstrate |
 | --- | --- | --- |
-| 1 | [Computing Foundations and C/C++](C_Programming_and_Debugging.md) | Build and debug a C17 program; explain arrays, pointers, types, tests and Git |
-| 2 | [Data Structures and Algorithms](Data%20Structures%20notes.md) | Choose a representation, trace operations, reason about complexity and implement a bounded buffer |
-| 3 | [Digital Logic](Logic_Design.md) | Construct combinational and sequential circuits; reason about timing and state machines |
-| 4 | [Computer Organization](Computer_Organization_and_Design.md), [Computer Architecture](Computer_Architecture.md) | Trace instructions, datapaths and memory; quantify performance |
-| 5 | [Electronics and Signals](Electronics_and_Signals.md) | Explain voltage, current, RC response, ADC quantization, filtering and fixed point |
-| 6 | [Embedded System Design](ESE_Core/01_Embedded_System_Design.md), [Embedded Systems Architecture](ESE_Core/08_Embedded_Systems_Architecture.md) | Draw a system, define its interfaces, and trace I/O, interrupts and DMA |
-| 7 | [Real-Time Systems](ESE_Core/02_Real_Time_Embedded_Systems.md), [Embedded Software and Linux](ESE_Core/03_Embedded_Software_and_Linux.md) | Analyze timing, concurrency, synchronization, processes, and device integration |
-| 8 | [IoT Firmware](ESE_Core/04_IoT_Firmware_and_Industrial_IoT.md), [Low-Power Design](ESE_Core/05_Low_Power_Embedded_Design.md) | Explain networking failure modes, delivery semantics, and energy budgets |
-| 9 | [Sensors and Motors](ESE_Core/06_Embedding_Sensors_and_Motors.md), [Programmable Logic](ESE_Core/07_Programmable_Logic_Embedded_Design.md) | Connect physical signals to computation, control, and parallel hardware |
-| 10 | [Verification and Reliability](ESE_Core/09_Verification_and_Reliability.md), [Wearables and Embedded AI](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md) | Design meaningful tests, analyze wearable signals, and evaluate limitations |
-| 11 | [Graduate Curriculum and Electives](ESE_Core/11_Graduate_Curriculum_and_Electives.md) | Map foundations to more advanced coursework and research |
-| 12 | [Portfolio Project Specifications](ESE_Core/Projects.md) | Plan, implement, test and document progressively more sophisticated systems |
+| 1 | [Computing Foundations, C/C++ and Firmware Development](C_Programming_and_Debugging.md) | Build and debug a C program; explain arrays, pointers, types, tests and Git |
+| 2 | [Data Structures and Algorithms for Embedded Systems](Data%20Structures%20notes.md) | Select representations, reason about complexity, implement a bounded buffer |
+| 3 | [Logic Design and Programmable Logic](Logic_Design.md) | Design combinational and sequential circuits, FSMs, RTL and testbenches |
+| 4 | [Computer Organization, Architecture and Embedded Systems](Computer_Architecture.md) | Trace ISA execution, memory, caches and system data flow; quantify budgets |
+| 5 | [Electronics, Signals, Sensors and Feedback](Electronics_and_Signals.md) | Explain circuits, ADC, sampling, calibration, filters and generic process models |
+| 6 | [Embedded System Design and Peripheral Driver Engineering](ESE_Core/01_Embedded_System_Design.md) | Define interfaces and trace registers, I/O, interrupts, DMA and integration |
+| 7 | [Embedded Software, Operating Systems, Concurrency and Real-Time Systems](ESE_Core/03_Embedded_Software_and_Linux.md) | Analyze scheduling, synchronization, POSIX, Linux and resource bounds |
+| 8 | [IoT Firmware, Embedded Networking, Security and Industrial IoT](ESE_Core/04_IoT_Firmware_and_Industrial_IoT.md) | Design delivery, framing, recovery, networking and security boundaries |
+| 9 | [Low-Power Embedded Design, Power Delivery and PCB Signal Integrity](ESE_Core/05_Low_Power_Embedded_Design.md) | Model energy, sleep and wake costs, electrical constraints and PCB considerations |
+| 10 | [Verification, Reliability and Reproducible Engineering](ESE_Core/09_Verification_and_Reliability.md) | Specify test criteria, check invariants and report limitations |
+| 11 | [Wearable Systems, Embedded AI and Computer Vision](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md) | Analyze motion and optical signals, inference, data quality and embedded trade-offs |
+| 12 | [Graduate Curriculum and Advanced Elective Foundations](ESE_Core/11_Graduate_Curriculum_and_Electives.md) | Connect fundamentals to coursework, compiler construction, scale and formal methods |
+| Practice | [Mac-First Portfolio Projects](ESE_Core/Projects.md) | Plan nine projects including an optional wearable capstone; build and verify one at a time |
+| Language | [Technical English Vocabulary and Phrases](Technical_English_Vocabulary_and_Phrases.md) | 144 specialized terms and natural academic/workplace expressions, English definitions, usage and distinctions |
 
-For related course coverage, see the [ESE core reading guide](ESE_Core/README.md). Older filenames are retained as links when overlapping subjects are combined, so previous references remain usable.
+For detailed curricular coverage, read the [ESE core reading guide](ESE_Core/README.md). Six older filenames are retained as navigation pages for compatibility: Foundations, Computer Organization, Real-Time Systems, Sensors and Motors, Programmable Logic, and Embedded Systems Architecture. Use the canonical workbooks above for current content.
+
+```mermaid
+flowchart TD
+    F["C and foundations"] --> D["Data structures"]
+    F --> A["Computer architecture"]
+    L["Logic and FPGA"] --> A
+    E["Electronics and sensors"] --> M["Embedded drivers"]
+    A --> M
+    D --> M
+    M --> R["RTOS and embedded Linux"]
+    M --> I["IoT and power"]
+    R --> W["Wearable and embedded AI"]
+    I --> W
+    E --> W
+    V["Verification and engineering English"] -.-> F
+    V -.-> W
+    W --> P["Project and research evidence"]
+```
 
 ## How to study
 
@@ -36,7 +58,7 @@ Use CLion on a Mac for host C/C++ projects. Start with a compiler, CMake, Git, a
 
 ## Reproducible teaching examples
 
-From the repository root:
+From the repository root (use the exact compiler and simulator installed on your machine):
 
 ```sh
 python3 ESE_Core/examples/check_models.py
@@ -47,6 +69,26 @@ cc -std=c11 -Wall -Wextra -Werror ESE_Core/examples/firmware_core.c -o /tmp/firm
 /tmp/firmware_core
 ```
 
+Additional runnable examples:
+
+```sh
+# Python 3: standalone models
+python3 ESE_Core/examples/signals/alias_demo.py
+python3 ESE_Core/examples/signals/feedback_sim.py
+python3 ESE_Core/examples/advanced/expression_parser.py
+python3 ESE_Core/examples/advanced/bounded_queue_model.py
+python3 ESE_Core/examples/advanced/finite_ring_check.py
+# C11: host arithmetic and rolling window
+cc -std=c11 -Wall -Wextra -Werror ESE_Core/examples/signals/moving_mean.c -lm -o /tmp/moving_mean
+/tmp/moving_mean
+cc -std=c11 -Wall -Wextra -Werror ESE_Core/examples/signals/fixed_point.c -o /tmp/fixed_point
+/tmp/fixed_point
+# SystemVerilog: requires Icarus Verilog
+sh ESE_Core/examples/rtl/run_sim.sh
+```
+
+Run `python3 filter_comparison.py` from the [signals lab folder](ESE_Core/examples/signals) to generate its synthetic CSV for plotting.
+
 | File | Purpose | Evidence and limitations |
 | --- | --- | --- |
 | [check_models.py](ESE_Core/examples/check_models.py) | Numerical examples, response-time analysis, saturating-adder reference cases | Previously executed numerical checks; not RTL simulation |
@@ -54,13 +96,13 @@ cc -std=c11 -Wall -Wextra -Werror ESE_Core/examples/firmware_core.c -o /tmp/firm
 | [host_stats_lab.c](ESE_Core/examples/host_stats_lab.c) | Defensive C17 statistics API; normal, empty, null, length and maximum-value checks | Previously passed GCC 14.2 debug/optimized and host sanitizers |
 | [firmware_core.c](ESE_Core/examples/firmware_core.c) | Little-endian decoding, overflow guard, bounded FIFO | Single-threaded teaching model, not a driver or lock-free queue |
 
-Earlier preparation exercises include a Python direct-mapped cache model, RISC-V assembly trace, Boolean and FSM models, and a SystemVerilog sequence detector. They are distinguished from full target-tested examples. Prior mathematical verification checked 8,191 bitstreams of lengths zero through twelve against an independent substring matcher and 65,536 saturating-adder reference inputs. These do not establish RTL synthesis correctness or board timing.
+The [RTL lab](ESE_Core/examples/rtl) was actually simulated with Icarus Verilog 12.0: 65,536 saturating additions, 8,191 sequence-detector streams, 2,018 FIFO test cycles and 2,008 elastic-stage test cycles passed. An intentionally incorrect saturation result failed as expected. The [signals examples](ESE_Core/examples/signals) passed host C/Python tests and generate reproducible synthetic signal comparisons; the [advanced examples](ESE_Core/examples/advanced) check expression parsing, queue conservation and finite ring state exploration. Embedded code blocks in the workbooks have their own evidence and limitations. None of these results establishes FPGA synthesis, static timing closure, board operation or measured device power.
 
 ## Build a credible portfolio
 
 Each project should contain a concise README, explicit requirements, an architecture or data-flow diagram, build instructions, test cases, and actual results. Include reproducibility details such as compiler/tool versions and configuration. Record limitations and future work. Teach yourself to explain every design decision; do not present reference solutions as your independent work.
 
-Start with simulated sensor data -> fixed-size array -> defensive statistics -> modular project -> bounded rolling window. Next, attach a real sensor when you are able to verify the bus and sampling requirements. Add progressively more advanced scheduling, networking, power and wearable signal processing. The [project guide](ESE_Core/Projects.md) provides eight planned project specifications; a specification is not evidence an implementation is finished.
+Start with simulated sensor data -> fixed-size array -> defensive statistics -> modular project -> bounded rolling window. Next, attach a real sensor when you are able to verify the bus and sampling requirements. Add progressively more advanced scheduling, networking, power and wearable signal processing. The [project guide](ESE_Core/Projects.md) provides nine planned project specifications (eight core projects plus an optional wearable capstone); a specification is not evidence an implementation is finished.
 
 ## Course mapping
 
@@ -106,4 +148,4 @@ git clone --branch docs/embedded-learning-expansion-2026-12 https://github.com/A
 cd Master-Prep
 ```
 
-The original Study-Notes branch remains available while the consolidated English edition is being refined. The notes, code examples, and original projects have different maturity levels. Check each file's evidence before relying on a claim.
+The original Study-Notes branch remains unchanged by this edition; this English revision is maintained on the independent study branch. The consolidated notes, runnable teaching examples, and planned personal implementations have different maturity levels. Check each file's evidence before relying on a claim.
