@@ -1,0 +1,305 @@
+# Verification, Reliability and Reproducible Engineering
+
+**How to prove what a firmware system does, and know what has not yet been proven**
+
+[Study guide](README.md) · [C/C++ foundations](../C_Programming_and_Debugging.md) · [Project specifications](Projects.md)
+
+This notebook connects software testing, firmware fault recovery, measurement, and graduate research. Use it alongside every implementation notebook. A functioning demonstration is useful, but it is not the same as evidence that the system meets its requirements.
+
+## 1. From a requirement to evidence
+
+"The sensor average is correct" is not a testable requirement by itself. Define the legal input domain, units, empty data behavior, capacity, overflow policy, timing, and status reporting. A requirement should refer to observable behavior.
+
+```mermaid
+flowchart TB
+  A["Requirement with acceptance criteria"] --> B["Design: states, interfaces and budgets"]
+  B --> C["Implementation"]
+  C --> D["Unit tests"]
+  D --> E["Integration and system tests"]
+  E --> F["Hardware and timing evidence"]
+  F --> G["Results and limitations"]
+  G -.->|Discrepancy| B
+  classDef designStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef evidenceStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B,C designStage;
+  class D,E,F,G evidenceStage;
+```
+
+| Term | Meaning | Example |
+| --- | --- | --- |
+| Verification | Did we build it according to specification? | Check exact average against known data |
+| Validation | Is the specification appropriate for the actual need? | Does the selected metric reflect the intended activity? |
+| Unit test | Behavior of a small testable module | Statistics calculation |
+| Integration test | Contract between components | Driver status forwarded to an application |
+| System test | Behavior across complete defined scenarios | Recover after a network outage |
+| Regression test | Previously working behavior still works | Re-run a fixed overflow case |
+| Fault injection | Introduce a controlled failure | Mock sensor returns timeout |
+| Traceability | Link requirement, implementation and evidence | Requirement R-003 mapped to test T-003 |
+
+### Requirements example
+
+| ID | Requirement | Acceptance evidence |
+| --- | --- | --- |
+| R-01 | Accept 1–32 valid unsigned 16-bit samples | T01, T02, T06 |
+| R-02 | Reject count=0 and count>capacity | T03, T04 |
+| R-03 | Reject null pointers without accessing them | T05 |
+| R-04 | Preserve output on failure | T07 |
+| R-05 | Retain newest N samples in order | Rolling window property tests |
+| R-06 | Finish each processing operation within its stated deadline on target | Timestamp data on representative workloads |
+
+The last requirement cannot be satisfied by testing the host executable alone. A requirements-to-test matrix reveals untested behaviors and avoids conflating different evidence.
+
+## 2. Design tests from the contract
+
+| ID | Case | Input | Expected result |
+| --- | --- | --- | --- |
+| T01 | Nominal | 100,104,98,103 | mean 101.25 |
+| T02 | Singleton | 100 | mean 100 |
+| T03 | Empty | count=0 | Explicit EMPTY or false; no division |
+| T04 | Invalid length | count=5, capacity=4 | Reject before accessing array |
+| T05 | Null | Null input or output pointer | Failure |
+| T06 | Numeric boundary | Max sample × max count | Sufficiently wide total |
+| T07 | Failure contract | Valid call, then invalid call | Output remains as specified |
+
+Read and run the [host_stats_lab.c](examples/host_stats_lab.c) reference from the root:
+
+```sh
+cc -std=c17 -Wall -Wextra -Wpedantic -Werror -g -O0 ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_lab
+/tmp/host_stats_lab
+cc -std=c17 -Wall -Wextra -Wpedantic -Werror -O2 -DNDEBUG ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_release
+/tmp/host_stats_release
+```
+
+The reference returns a nonzero exit code on failure. Use this to make CI and local test runners observe errors. Distinguish an internal debug assertion from an always-executed test. If assert is disabled by NDEBUG, expressions inside it may not execute. A program that performs all tests only inside assert and then prints PASS can give false confidence.
+
+A repaired example in [firmware_core.c](examples/firmware_core.c) uses a CHECK macro that always evaluates the expression. Verify the negative test harness deliberately:
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -O0 ESE_Core/examples/firmware_core.c -o /tmp/firmware_debug
+/tmp/firmware_debug
+cc -std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG ESE_Core/examples/firmware_core.c -o /tmp/firmware_release
+/tmp/firmware_release
+cc -std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG -DDELIBERATE_TEST_FAILURE ESE_Core/examples/firmware_core.c -o /tmp/firmware_failure
+/tmp/firmware_failure
+echo $?
+```
+
+The first two runs should print PASS. The deliberate negative build should print FAIL, return 1, and not print PASS. These three cases were verified on a host using GCC 14.2 during this English revision. The third run is intentionally failing; it is not a firmware fault.
+
+### Why independent references matter
+
+When the test computes the exact same complicated formula as the implementation, both can share the same incorrect assumption. Use manually calculated results, simple reference algorithms, known calibration input, or a different implementation. Record units as well as numbers.
+
+A test suite should fail when the implementation is deliberately made incorrect. This is a useful small mutation experiment: introduce one intentional off-by-one error in a local test copy and run the suite. Restore the implementation immediately after confirming the failure. If all tests still pass, examine the gap.
+
+## 3. Boundary, equivalence-class and property testing
+
+Equivalence classes group inputs expected to behave similarly. Boundary testing exercises values adjacent to a decision boundary. For a count from 1 through 32, good values include 0,1,2,31,32,33. If input is signed, include negatives. Test the parse/validation boundary before conversion to unsigned.
+
+| Module | Example invariant or property |
+| --- | --- |
+| Rolling buffer | 0 <= count <= capacity, correct logical order |
+| Moving average | For finite bounded values, mean is in [min,max], subject to floating-point tolerance |
+| Queue | Accepted and processed event IDs are not duplicated in the defined contract; lost events are accounted for |
+| State machine | Only specified transitions occur |
+| Serialization | Decoding a valid encoded record restores its fields; invalid lengths are rejected |
+| Retry logic | Attempts never exceed configured bound for a single event |
+
+**Worked rolling-window test.** For capacity 3 and count-based overwrite, push 8,12,15,9. Logical order becomes 12,15,9, not the physical order 9,12,15. Test empty, exactly full, wraparound, repeated overwrites, and invalid samples. A FIFO with one reserved slot uses a different effective capacity.
+
+### Model-based comparison
+
+Use a simple list reference that retains the latest N values and rescans them to compute sum. Compare the optimized implementation after every operation. Generate sequences with a deterministic seed and preserve failing inputs, the seed, initial state, first failing step, expected output, and actual output.
+
+```python
+from collections import deque
+from itertools import product
+
+def oracle(seq, capacity):
+    result = []
+    q = deque(maxlen=capacity)
+    for x in seq:
+        q.append(x)
+        result.append((len(q), sum(q)))
+    return result
+
+def running_model(seq, capacity):
+    slots = [0] * capacity
+    i = count = total = 0
+    result = []
+    for x in seq:
+        if count == capacity:
+            total -= slots[i]
+        else:
+            count += 1
+        slots[i] = x
+        total += x
+        i = (i + 1) % capacity
+        result.append((count, total))
+    return result
+
+cases = 0
+for cap in range(1, 5):
+    for n in range(7):
+        for seq in product((-2, 0, 3), repeat=n):
+            if oracle(seq, cap) != running_model(seq, cap):
+                raise RuntimeError((cap, seq))
+            cases += 1
+print(f"PASS: {cases} sequence/capacity pairs")
+```
+
+Expected pairs: 4 × (1+3+9+27+81+243+729) = 4372. This finite exhaustive model check supports only these capacities and input sequences; it does not prove the full C implementation or concurrent behavior. Generalize by checking your real C implementation via a test interface, including rejected values and fixed-width arithmetic.
+
+## 4. Layered testing: host, simulation, hardware and field
+
+```mermaid
+flowchart BT
+  A["Many fast host unit tests"] --> B["Integration and simulation"]
+  B --> C["Hardware-in-the-loop"]
+  C --> D["System and field testing"]
+  classDef hostStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef middleStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  classDef hardwareStage fill:#FEF3C7,stroke:#B45309,color:#452B12;
+  class A hostStage;
+  class B middleStage;
+  class C,D hardwareStage;
+```
+
+| Layer | Can reveal | Does not guarantee |
+| --- | --- | --- |
+| Host test | Arithmetic, input boundaries, protocol parsing, some memory errors | Physical MCU timing or peripheral behavior |
+| Mock/simulator | State transitions, injected errors, interface ordering | Signal integrity or target limitations |
+| RTL simulation | Logic behavior in simulation | Post-route timing or physical metastability rate |
+| Hardware-in-the-loop (HIL) | Board response to controlled stimuli | Every environment and input |
+| Field test | Actual usage behavior | All rare or future failures |
+
+A mock replaces a component with controllable behavior. A fake may have a simplified working implementation. An emulator models a target platform. Choose the simplest layer capable of revealing the failure you care about. The names do not guarantee test fidelity: document what has been modeled.
+
+Zephyr Ztest offers test suites and assertions; Twister can exercise different configured platforms. First write a clean C function and independent tests, then adopt the relevant framework instead of learning the entire SDK before implementing anything.
+
+### Example: driver fault simulation
+
+Define an acquisition result as either a valid sample or an explicit timeout/invalid-data status. Feed a mock driver a series of success, timeout, timeout, success. A policy that permits two bounded retries should not spin forever. Verify retry count, that no failed reading is passed to the statistics routine, and that a later success can restore normal operation. On a board, verify actual timeout behavior using documented safe stimuli and instrumentation.
+
+## 5. Fault handling and recovery
+
+| Failure | Design option | Evidence |
+| --- | --- | --- |
+| Sensor timeout | Bounded retry and explicit status | One/three consecutive mocked failures |
+| Queue full | Declared loss or backpressure policy | Dropped count and sequence continuity |
+| Clock drift | Timestamp and synchronization policy | Interval distribution and offset |
+| Watchdog reset | Recover state and report reset cause | Controlled board test; avoid masking bugs |
+| Access or communication failure | Recoverable safe state | No deadlock or infinite retry |
+| Interrupted device update | Authenticity checks, recovery and authorized fallback | Controlled board, backup and safe power setup |
+
+Failure Modes and Effects Analysis (FMEA) connects failure, effect, detection, mitigation and evidence. A small illustrative table:
+
+| Failure mode | Effect | Detection | Mitigation | Test |
+| --- | --- | --- | --- | --- |
+| ADC ready flag never arrives | No new data | Timeout | Bounded retry and error status | Fake ADC timeout |
+| Buffer overwritten | Samples lost | Overflow counter and sequence gap | Explicit oldest-drop policy | Wraparound and sequence tests |
+| Counter approaches max | Incorrect values or undefined operation | Range pre-check | Adequate width or specified modular behavior | Maximum-boundary case |
+| Corrupted saved configuration | Invalid startup parameters | Version and integrity checks | Restore defined safe defaults | Invalid stored record |
+
+This is an engineering teaching template, not evidence of regulatory, medical-device, or functional-safety compliance. Product safety requirements depend on application and standards.
+
+### Quantify bounded retry behavior
+
+A retry scheme starts with a 10 ms wait, doubles up to a 40 ms cap, and permits three waits. Assuming no additional execution or queue delay, the total wait is 10+20+40=70 ms. If a user-facing deadline is 50 ms, this retry plan cannot meet it in the failure case. Either use a shorter policy, asynchronous reporting, or a different failure requirement. Include the initial attempt and processing overhead in a complete analysis.
+
+## 6. Timing, energy and measurement methodology
+
+Before testing, record firmware revision, board revision, compiler and flags, clocks, input, supply voltage, temperature/load conditions, sample count, and instrument settings. Preserve raw logs and the analysis script. Use a GPIO marker or appropriate trace facility when measuring on hardware; account for marker overhead, instrument resolution, electrical compatibility and safe grounding. Host elapsed time is not MCU latency.
+
+| Metric | Report |
+| --- | --- |
+| Latency | Event definition, min/median/p99/max, workload |
+| Jitter | Deviation from a defined expected release/interval, clock source |
+| Deadline misses | Number of misses / total and deadline definition |
+| Current/energy | Rail, voltage, active/sleep/transient, sampling and integration method |
+| Flash/RAM | Linker map, target, configuration; separately analyze peak stack |
+| Accuracy | Data distribution, baseline, metric and independent test split |
+
+**Worked case.** For five sample latencies in ms [1,2,2,3,12], mean=4, median=2, maximum=12. A deadline of 5 ms is violated once: 20% in this five-sample experiment. Do not claim a 20% population failure rate from such a tiny dataset. A p99 estimate from limited samples may be misleading; disclose the percentile method and sample count.
+
+**Energy example.** Constant 3.3 V and 2 mA for 10 s consumes 3.3 × 0.002 × 10=0.066 J under the assumed rail conditions. Real energy is the integral of voltage times current over time. A regulator and battery change the relationship between load-side energy and battery-side energy; record where measurement occurred.
+
+For algorithm A mean 10 ms, algorithm B mean 8 ms with maximum 40 ms, deadline 20 ms, B cannot automatically be considered preferable. Compare the full latency distribution, deadline miss count, input distribution, and evidence about worst-case execution time. For a wearable algorithm include accuracy, per-inference energy, RAM, and response latency. An observed maximum or percentile is not a formal WCET bound.
+
+Separate **estimated**, **simulated**, and **measured** values in reports. Never replace a measurement with a theoretical number without labeling the difference.
+
+## 7. Reproducibility and graduate research
+
+Read a paper and summarize in five points:
+
+1. What problem and setting motivate the work?
+2. What method and baseline are compared, under which constraints?
+3. What inputs/datasets and metrics are used?
+4. What quantitative result supports the main claim?
+5. What settings, cases or limitations are not covered?
+
+Recompute a small result or reproduce a limited experiment. If numbers differ, record version, parameters, dataset, platform and uncertainty rather than manufacturing agreement. Cite bibliographic metadata and source links. Public access does not mean complete redistribution is permitted.
+
+### Study report template
+
+```text
+Question:
+Hypothesis:
+Baseline and experiment:
+Inputs, units and exclusions:
+Environment, toolchain and commit:
+Metric and sample count:
+Results and raw data location:
+Failure cases:
+Limitations and threats to validity:
+Reproduction command:
+```
+
+For a sound comparison, keep the input set fixed, vary one factor at a time, and repeat where nondeterminism matters. Do not tune on a test set and then call it independent evidence. Record the reason for any excluded run before interpreting the outcome.
+
+### From research to portfolio language
+
+Use terms that correspond to the evidence:
+
+| Evidence | Honest wording |
+| --- | --- |
+| Requirements only | Designed / proposed |
+| Functional host implementation | Implemented and tested on host |
+| Simulated target behavior | Verified in the stated simulation |
+| Physical measurements | Measured on board revision X under conditions Y |
+| Published independent work | Reproduced the stated subset, with limitations |
+
+For any test report, describe normal, empty, maximum-length, and rejected inputs with the actual results. Explain what remains untested and what evidence you would collect next.
+
+## 8. Practice
+
+1. Why does a test suite with a shared mistaken formula not establish correctness?
+2. An API returns false for count=0. What else should be checked?
+3. Can a host sanitizer pass prove the firmware is memory-safe?
+4. A 99th percentile latency of 1 ms is measured. Does this prove all deadlines longer than 1 ms are met?
+5. In the ring model, how many sequence/capacity pairs were examined, and what does that number not establish?
+6. A retry policy with three 10,20,40 ms waits has a 50 ms deadline. What should be changed?
+7. What metadata is needed to reproduce an energy result?
+
+<details><summary>Answers</summary>
+
+1. Both could make the same error; compare an independent oracle.
+2. No invalid array access or divide-by-zero, the documented output contract, and a valid zero-valued measurement being distinct from no data.
+3. No. It covers supported error classes for executed paths on that environment.
+4. No. Percentiles do not bound the tail or prove WCET.
+5. 4372 pairs. It checks a finite mathematical model; not arbitrary inputs, C overflow, concurrency or hardware.
+6. Revise the bounded timing policy or specify asynchronous failure handling; include processing overhead.
+7. Board, firmware revision, supply rail and voltage, instrument settings, workload, duration, clocks, environment and raw data/analysis procedure.
+
+</details>
+
+## 9. Primary sources and verification status
+
+- [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) and [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html): supported classes of errors and limitations.
+- [CMake Testing and CTest](https://cmake.org/cmake/help/latest/guide/tutorial/Testing%20and%20CTest.html): test executable exit status in build workflows.
+- [Zephyr Ztest](https://docs.zephyrproject.org/latest/develop/test/ztest.html) and [Twister](https://docs.zephyrproject.org/latest/develop/test/twister.html): version-matched embedded testing infrastructure.
+- [NISTIR 8259A](https://csrc.nist.gov/pubs/ir/8259/a/final): foundational IoT security capabilities; not a compliance certificate.
+- [AMD UG949 clock domain crossing](https://docs.amd.com/r/2024.1-English/ug949-vivado-design-methodology/Clock-Domain-Crossing): distinguish CDC design and implementation from simulation.
+- [ACM Artifact Review and Badging](https://www.acm.org/publications/policies/artifact-review-and-badging-current): terminology and research artifact practice.
+
+Original explanatory examples. Previously verified: C17 host statistics in GCC 14.2 debug and optimized builds. During the English revision, the firmware FIFO/decode/overflow test was fixed and verified in debug and optimized NDEBUG modes, including a deliberate failure run. RTOS, physical HIL, target timing and power measurements remain future experiments.

@@ -1,0 +1,969 @@
+# Electronics, Signals, Sensors, and Feedback for Embedded Engineers
+
+> **Purpose:** Build the electrical, mathematical and measurement foundations needed for firmware, embedded systems and wearable sensing. This workbook integrates the previous Electronics and Signals and Embedding Sensors and Motors notebooks. It is designed for a first pass without a circuit board, followed by experiments on a suitable low-voltage educational system. All numeric examples use explicitly stated teaching assumptions; they are not claims about an actual sensor, medical device or motor.
+
+[Study roadmap](README.md) | [C programming](C_Programming_and_Debugging.md) | [Embedded system design](ESE_Core/01_Embedded_System_Design.md) | [Low-power design](ESE_Core/05_Low_Power_Embedded_Design.md) | [Wearable systems](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md)
+
+## Learning route
+
+| Stage | Learn | Demonstrate |
+| --- | --- | --- |
+| 1. Electrical foundations | Voltage, current, power, dividers, loading, digital levels | Predict a node voltage and understand what a meter changes |
+| 2. Analog and signals | RC dynamics, impedance, amplifiers, sampling and frequency | Calculate settling and aliasing; explain why analog filtering matters |
+| 3. Acquisition and sensor data | ADC, calibration, uncertainty, timing and sensor interfaces | Convert raw codes to physical units with explicit assumptions |
+| 4. DSP and numeric implementation | Convolution, FIR, IIR, spectral analysis, fixed point | Implement a tested rolling filter and compare numeric results |
+| 5. Feedback | Generic plant model, proportional/integral control, saturation | Run a software-only feedback simulation with observable limits |
+| 6. Evidence and research | Test design, metrics, reproducibility | Produce a report and a small sensor-processing portfolio artifact |
+
+Runnable copies of all five labs are in [the signals examples folder](ESE_Core/examples/signals). Run the C files with a C11 compiler and Python files with Python 3. The code is for host-side learning and reference testing, not production medical or motor-control firmware.
+
+A useful habit: give every signal a name, unit, valid range, expected bandwidth, timestamp and source. A raw integer is not a temperature, acceleration, force, heart rate or reliable physical measurement by itself.
+
+```mermaid
+flowchart LR
+    P["Physical quantity: light, acceleration, temperature"] --> S["Transducer"]
+    S --> A["Analog front end: bias, gain, filter"]
+    A --> D["ADC: sampling and quantization"]
+    D --> CAL["MCU: calibration and validity"]
+    CAL --> F["Digital processing"]
+    F --> O["Log, display or BLE"]
+    T["Clock, reference and power"] -.-> D
+    T -.-> S
+    classDef phys fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+    classDef ana fill:#FFF0D8,stroke:#C17C12,color:#4B3311;
+    classDef digi fill:#DCFCE7,stroke:#15803D,color:#123528;
+    class P,S phys;
+    class A,D ana;
+    class CAL,F,O digi;
+```
+
+## Part I — Electrical foundations
+
+### 1. Quantities, units and electrical models
+
+| Quantity | Unit | Meaning | Common confusion |
+| --- | --- | --- | --- |
+| Voltage V | volt (V) | Energy difference per charge | An absolute node voltage needs a reference |
+| Current I | ampere (A) | Charge per second | Current must have a path |
+| Resistance R | ohm (Ω) | Voltage/current relationship for an ohmic element | Not every element has constant R |
+| Power P | watt (W) | Energy transferred per second | Power is not battery capacity |
+| Energy E | joule (J) | Accumulated power over time | Convert Wh to J using 3600 J/Wh |
+| Capacitance C | farad (F) | Charge per voltage in simple model | Capacitor voltage cannot step instantly under finite current |
+| Inductance L | henry (H) | Relationship between current change and voltage | Inductor current cannot step instantly under finite voltage |
+
+Ohm's law V=IR for an ohmic resistor. Under lumped-circuit assumptions, Kirchhoff's current law (KCL) balances currents entering and leaving a node, and Kirchhoff's voltage law (KVL) balances voltage changes around a closed loop. These models have limits at high frequency, when distributed fields and parasitics become important.
+
+Using passive sign convention, DC resistor P=VI=I²R=V²/R, positive power dissipated. Energy E=∫Pdt; for constant power E=Pt. For changing current or voltage, use instantaneous product then integrate/average as appropriate.
+
+**Unit practice:** 3.3 V × 0.6 mA =1.98 mW, not 1.98 W. Similarly, 2.2 kΩ =2200 Ω, 100 nF=10^−7 F, 1 ms=10^−3 s. Always convert before comparing.
+
+### 2. Divider, loading and source impedance
+
+For two series resistors R1 (above node), R2 (below node), no extra load:
+
+$$I=\frac{V_{in}}{R_1+R_2},\qquad V_{out}=V_{in}\frac{R_2}{R_1+R_2}$$
+
+**E1.** Vin=3.3 V, R1=2.2 kΩ, R2=3.3 kΩ. Total R=5.5 kΩ, I=0.6 mA, unloaded Vout=1.98 V. Total power=1.98 mW.
+
+```mermaid
+flowchart TB
+    V["3.3 V"] --> R1["R1: 2.2 kOhm"]
+    R1 --> X["Vout: 1.98 V without load"]
+    X --> R2["R2: 3.3 kOhm"]
+    R2 --> G["GND"]
+    X -.-> LOAD["ADC input / additional load"]
+    LOAD -.-> G
+```
+
+**New worked example: loading.** Add a 3.3 kΩ load from Vout to ground. The effective lower resistance is (3.3 kΩ || 3.3 kΩ)=1.65 kΩ. New Vout=3.3×1.65/(2.2+1.65)=1.414 V (rounded). The original output changes by about 0.566 V. A high-impedance instrument reduces loading but is not necessarily ideal.
+
+Thevenin viewpoint: replace a linear two-terminal subnetwork with open-circuit Vth and series Rth. For the unloaded divider, Vth=1.98 V, Rth=R1||R2=1320 Ω (ideal source shorted for this calculation). A 3.3 kΩ load yields Vth×3300/(1320+3300)=1.414 V. This equivalent is particularly helpful when considering an ADC's dynamic sampling load.
+
+**Measurement caution:** A multimeter in voltage mode is high impedance, but current mode is not. Follow the meter's instructions and suitable educational lab supervision. This workbook does not provide mains, hazardous power or high-energy equipment procedures.
+
+### 3. Pull resistors, logic levels and interface loading
+
+An undriven input may float at an unknown level. A pull-up biases a released signal high, pull-down biases it low. A push-pull output drives both levels. An open-drain output commonly pulls a line low or releases it; another path biases a released line high.
+
+**E2.** A 3.3 V ideal supply and 4.7 kΩ pull-up, line pulled ideally to zero: I=3.3/4700=0.702 mA. Lower resistor means more low-state current and generally faster passive rise. Actual I²C rise-time, input levels, sink capability and capacitance constraints are specified in [NXP UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf) and device datasheets.
+
+| Parameter | Why it matters |
+| --- | --- |
+| VIH / VIL thresholds | Guaranteed receiver interpretation |
+| VOH / VOL levels | Guaranteed driver levels at specified loading |
+| Absolute maximum ratings | Stress limits, not normal operating targets |
+| Input leakage / capacitance | Static bias error and dynamic timing |
+| Pull resistor and bus capacitance | Rise time and current trade-off |
+| 5 V tolerance | Must be explicitly documented, never inferred from logic-high recognition |
+
+**Illustration:** If a pull-up R=4.7 kΩ and hypothetical line capacitance=100 pF, RC=0.47 µs. Ideal first-order 30-to-70% rise time is RC ln(0.7/0.3)≈0.398 µs. This is a model; real device input/output, board parasitics and bus timing constraints need measurement. Do not turn this one estimate into approval of a particular bus.
+
+A digital signal is still analog voltage/current underneath. Register configuration cannot fix an incompatible electrical interface. Review [Logic Design](Logic_Design.md) for noise margins and [Embedded System Design](ESE_Core/01_Embedded_System_Design.md) for buses.
+
+### 4. Capacitors, inductors, RC and frequency response
+
+For ideal C, i=C dv/dt. For ideal L, v=L di/dt. Finite current into C and finite voltage across L cause gradual changes. Energy stored in the ideal elements:
+
+$$E_C=\tfrac12 CV^2,\qquad E_L=\tfrac12 LI^2$$
+
+Assume a resistance R driving a capacitor C to ground, initially vC=0. A step Vs gives
+
+$$v_C(t)=V_s(1-e^{-t/(RC)}),\quad \tau=RC$$
+
+| Elapsed time | Fraction of final value |
+| --- | --- |
+| 0 | 0% |
+| 1τ | 63.2% |
+| 3τ | 95.0% |
+| 5τ | 99.3% |
+
+For initial value V0 rather than zero, vC(t)=Vs+(V0−Vs)e^−t/τ. Residual error decreases exponentially, not linearly.
+
+**E3.** R=10 kΩ, C=1 µF, τ=10 ms. For 3.3 V step, after 10 ms vC≈2.086 V. Frequency-domain cutoff fc=1/(2πRC)=15.9 Hz for the RC low-pass measured across C.
+
+```mermaid
+flowchart LR
+    VIN["Input voltage"] --> R["Series resistor R"]
+    R --> VOUT["Output across C"]
+    VOUT --> C["Capacitor C"]
+    C --> GND["Ground"]
+```
+
+**Frequency response and impedance.** For sinusoidal steady state, capacitor impedance ZC=1/(jωC), inductive ZL=jωL, ω=2πf. In the ideal low-pass above,
+
+$$H(j\omega)=\frac{1}{1+j\omega RC},\qquad |H|=\frac{1}{\sqrt{1+(f/f_c)^2}}$$
+
+At f=fc, amplitude ratio 1/√2≈0.707 or about −3.01 dB; phase is −45°. At 10fc, amplitude≈0.0995 (−20.04 dB). Cutoff is not a brick wall. For voltage amplitude ratios, dB=20 log10(|Vout/Vin|); for power ratios, dB=10 log10(Pout/Pin). When using voltage ratios to infer power, impedance assumptions matter.
+
+**New worked example:** Choose a teaching RC with R=3.3 kΩ,C=100 nF. τ=330 µs, fc≈482.3 Hz. A 1 kHz component is reduced to 1/sqrt(1+(1000/482.3)^2)≈0.434 (−7.24 dB). This may be inadequate anti-alias attenuation for a particular sample rate; define desired passband and required stopband before choosing a filter.
+
+An ideal first-order high-pass (series C, output across R) has H=jωRC/(1+jωRC). At DC its response is zero, so it can remove constant offset but also attenuate meaningful slow phenomena. Real component tolerance and source/load impedances alter these results.
+
+**Exercise:** A first-order RC has R=100 kΩ,C=100 nF. τ=0.01 s. A 1% residual error from a step requires e^−t/τ≤0.01, so t≥4.605τ≈46.1 ms. A vague statement such as “wait five milliseconds” is not enough; derive timing from required error and actual model.
+
+### 5. Analog front ends: gain, offset and sensor protection
+
+An analog front end (AFE) prepares a signal for conversion. Examples include amplification, buffering, biasing into ADC input range, differential sensing and analog filtering. A sensor's output may be too small, too noisy, at the wrong common-mode voltage, or too high impedance for an ADC.
+
+For an ideal negative-feedback non-inverting op-amp with Rf feedback and Rg to a reference ground, gain=1+Rf/Rg. Ideal inverting gain=−Rf/Rin. These formulas assume linear, unsaturated operation with suitable supply rails, bandwidth and feedback. Real amplifiers have input bias currents, finite open-loop gain, input common-mode limits, output swing limits, slew rate, offset, noise, and stability requirements with load capacitance.
+
+**New example:** Gain four (Rf=30 kΩ,Rg=10 kΩ in ideal model) maps a 0.1–0.5 V signal to 0.4–2.0 V. With a 3.3 V conversion range, this fits the ideal input span; actual amplifier output range and reference need checking. If input reaches 1 V, predicted 4 V cannot fit and can clip. Clipped data cannot be recovered by later scale conversion.
+
+```mermaid
+flowchart LR
+    SENSOR["Small sensor signal"] --> BUF["Buffer / gain"]
+    BIAS["Offset and reference"] --> BUF
+    BUF --> LPF["Analog anti-alias filter"]
+    LPF --> ADC["ADC"]
+    ADC --> CAL["Calibrate to physical units"]
+```
+
+| Design concern | Question to ask |
+| --- | --- |
+| Input impedance | Does the AFE load the sensor or divider? |
+| Common-mode and differential range | Can both input pins operate in their valid ranges? |
+| Gain and full-scale | Will meaningful signals use enough codes without clipping? |
+| Noise bandwidth | How much unwanted noise reaches conversion? |
+| Settling and stability | Does output reach required accuracy during acquisition? |
+| Reference integrity | Is the conversion scale stable under supply/load changes? |
+| Protection | Is the interface within normal operating and stress specifications? |
+
+For wearable analog channels (e.g. light sensors), signal-specific sensor datasheets, privacy and safety requirements matter. Use synthetic offline data for early study, not unvalidated physiological decisions. More domain context is in [Wearable Systems](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md).
+
+## Part II — Acquisition and signals
+
+<a id="s1"></a>
+
+### 6. Measurement, calibration and uncertainty
+
+A transducer converts a physical phenomenon into a signal. The output may be resistance, voltage, current, charge, pulses or digital codes. Sensor electronics convert and communicate data; firmware maps raw output to units, checks validity and timestamps it.
+
+| Term | Meaning | Example |
+| --- | --- | --- |
+| Resolution | Smallest representable distinguishable step under a defined model | ADC code spacing |
+| Accuracy | Closeness to a reference value | A scale reading near known mass |
+| Precision | Repeatability/spread under specified conditions | Similar readings over repeats |
+| Offset | Additive error | Nonzero reading at known zero |
+| Gain error | Scale/slope differs from desired relationship | Measures twice expected change |
+| Nonlinearity | Deviation from chosen linear relationship | Curvature across range |
+| Drift | Slow change over time/environment | Bias changes with temperature |
+| Hysteresis | Reading depends on prior history | Different response when increasing/decreasing |
+| Saturation | Input or output outside useful operating range | Clipped ADC or amplifier |
+| Uncertainty | Quantified limits of measurement knowledge | Reference, repeatability and calibration contributions |
+
+High resolution does not prove high accuracy or precision. An ADC can produce many distinct codes around an incorrect offset. Repeated averaging can reduce suitable random variation but does not remove a constant bias.
+
+#### 6.1 Two-point calibration
+
+Let y=a x+b, where x raw code and y reference quantity. For distinct x1,x2,
+
+$$a=\frac{y_2-y_1}{x_2-x_1},\qquad b=y_1-ax_1$$
+
+**M1.** 0 °C→100 counts, 100 °C→3100 counts. a=100/3000=1/30 °C/count, b=−100/30 °C. At 1600 counts, T=50 °C.
+
+**Additional E4 calibration example:** 1000→10 units, 3000→30 units gives slope 0.01 and intercept zero. Code 2500 maps to 25 units. These two anchors define a model, not proof that every intermediate point is linear or that extrapolation is valid.
+
+Calibration procedure in a safe educational measurement context: define reference and units, collect paired measurements at distinct stable conditions, fit the model, inspect residuals, validate against held-out points, record sensor identity, timestamp, environmental conditions and reference uncertainty. Keep calibration coefficients versioned. Different sensors can require nonlinear models or temperature compensation.
+
+Example residuals: references 10,20,30; calibrated values 10.2,19.7,30.1. Errors +0.2,−0.3,+0.1; bias average=0; RMSE=sqrt((0.04+0.09+0.01)/3)≈0.216 units. Zero mean error does not mean each reading is correct.
+
+#### 6.2 Error budgets
+
+**M2.** Independent zero-mean random uncertainties σ1=0.2 °C, σ2=0.3 °C. Combined standard deviation sqrt(0.2²+0.3²)=0.3606 °C under those assumptions. Treating the same numbers as worst-case magnitudes aligned in sign, a conservative bound is 0.5 °C. Correlations change the variance calculation:
+
+$$Var(X+Y)=Var(X)+Var(Y)+2Cov(X,Y)$$
+
+Do not use root-sum-square (RSS) for arbitrary systematic biases. Record whether each contribution is a bound, standard deviation, reference uncertainty or spec at a defined condition. A more detailed uncertainty budget may include quantization, calibration reference, temperature drift, nonlinearity and timing.
+
+### 7. ADC: from voltage to a code
+
+<a id="s2"></a>
+
+Sampling chooses a point in time; quantization approximates amplitude with one of a finite set of codes. A unipolar ideal n-bit converter with span [0,Vref) has 2^n bins and max code 2^n−1. Let q=Vref/2^n. One useful teaching mapping is floor(V/q) clipped to valid codes; reconstruct using bin midpoint (code+0.5)q. Another simplified mapping uses code×q; full-scale endpoint calibration sometimes instead uses code×Vref/(2^n−1). They represent different conventions. The real device transfer characteristic governs.
+
+**E4/M3.** 12 bits, Vref=3.3 V. q=3.3/4096=0.000805664 V or 0.805664 mV. In the simple code×q model, code 2048→1.65 V. For bin-midpoint reconstruction in the non-saturated interior of ideal floor quantization, error bound ±q/2≈0.402832 mV. Real ADC offset/gain, nonlinearity, noise, reference and acquisition errors add to the budget.
+
+**Temperature conversion example.** Hypothetical sensor V=0.5+0.01T with T in °C and V in volts. Input code 2048 using code×q gives V≈1.65 V and T≈115 °C. This arbitrary linear model is not a real device's transfer characteristic; temperature/heart rate/acceleration cannot be inferred if sensitivity, offset, unit and reference are unknown.
+
+| Property | Interpretation |
+| --- | --- |
+| Offset error | Transfer characteristic shifted |
+| Gain error | Effective slope error after offset correction |
+| DNL (differential nonlinearity) | Width of code bin relative to ideal LSB |
+| INL (integral nonlinearity) | Departure from chosen reference straight line |
+| Missing codes | Some output codes not produced under specified behavior |
+| Reference accuracy/noise | Scale and time variation of conversion |
+| Effective number of bits (ENOB) | Noise/distortion performance metric; not simply bit count |
+
+For an ideal uniform error model with appropriate distribution, quantization RMS=q/√12. For a full-scale sine and ideal quantization noise assumptions, SNR≈6.02N+1.76 dB. For 12 bits ≈74.0 dB. ENOB=(SINAD−1.76)/6.02 using compatible measurement assumptions. Measured SINAD includes noise and distortion; real ENOB depends on frequency, sample rate, frontend and conditions. For SINAD=62 dB, ENOB≈10.0 bits. Do not declare a noisy 12-bit converter 12-bit accurate because it reports 4096 codes.
+
+See [Analog Devices MT-001](https://www.analog.com/media/en/training-seminars/tutorials/MT-001.pdf) for the derivation and assumptions rather than generalizing the ideal formula to every signal.
+
+#### 7.1 ADC architectures and firmware concerns
+
+| Architecture | Typical trade-off | Firmware concern |
+| --- | --- | --- |
+| SAR (successive approximation) | Discrete conversion, good general-purpose latency | Acquisition time, reference settling, channel switching |
+| Sigma-delta | Oversampling/noise shaping and digital filtering | Output rate, filter group delay, settling, alias considerations |
+| Flash | Parallel comparison; fast, high hardware cost for high resolution | Interface, throughput and power |
+| Integrated digital sensor converter | Analog details internal, output codes/registers | Configured ODR, full scale, status/validity and calibration |
+
+These are categories, not guaranteed specs. Use actual datasheet values. Sampling rate, conversion rate, throughput and delivered output data rate can differ.
+
+#### 7.2 Sampling capacitor and acquisition settling
+
+A simplified sample/hold capacitor charged through source resistance sees RC settling. If initial step is full range and target error ≤q/2, e^−t/RC≤1/2^(n+1), so t≥(n+1)ln2 · RC. This is a first-order lumped approximation only; ADC input switches, differential/common-mode behavior, amplifier settling, nonlinear resistance and recommended external networks can matter.
+
+**New example:** Effective R=2 kΩ, C=20 pF -> τ=40 ns. For 12 bits the modeled half-LSB criterion requires 13 ln2×40ns≈360.4 ns. If configured acquisition is 100 ns, model predicts about e^−2.5≈8.2% residual for a full-scale step, far larger than half LSB. Do not rely on this simplified number as the actual device timing; consult its datasheet and measure channel-to-channel settling.
+
+```mermaid
+flowchart LR
+    SRC["Sensor source"] --> RES["Source / switch resistance"]
+    RES --> SW["Acquisition switch"]
+    SW --> C["Internal sampling capacitor"]
+    C --> CONV["Conversion logic"]
+    CLK["ADC timing"] -.-> SW
+    CLK -.-> CONV
+```
+
+#### 7.3 Calibration in firmware and data quality
+
+Use explicit scale, offset, units, signedness and conversion model. For integer calculations, avoid overflow by widening before multiply; for scaled negative values use deliberate rounding. Validate range, treat saturated or stale readings appropriately, and do not substitute previous value without indicating freshness. Store raw and converted values where practical, along with calibration version.
+
+```mermaid
+flowchart TD
+    RAW["Raw code with acquisition timestamp"] --> V{"Range and status valid?"}
+    V -->|No| ERR["Mark invalid; record reason"]
+    V -->|Yes| CAL["Apply versioned calibration"]
+    CAL --> F["Optional DSP filter"]
+    F --> OUT["Value, units, quality, timestamp"]
+    ERR --> OUT
+```
+
+### 8. Sampling, aliasing and timestamps
+
+Taking fs samples/s at uniform interval Ts=1/fs. 50 Hz means one sample every 20 ms; 200 Hz means 5 ms. An ideal band-limited signal can be reconstructed under appropriate sampling theorem assumptions when fs exceeds twice its highest relevant frequency. In practical design, unwanted high-frequency components and a real anti-alias filter transition band mean extra margin.
+
+**E5.** 70 Hz sampled at 100 Hz has a 30 Hz alias (|70−100|). The sign/phase of the sampled sinusoid can differ, but the ambiguity remains. **M4.** 900 Hz sampled at 1000 Hz aliases to 100 Hz. A spectral peak at 100 Hz does not establish a physical 100 Hz source.
+
+For a tone, folding to [0, fs/2] can be computed using f_alias=abs(((f+fs/2) mod fs)−fs/2). For 65 Hz sampled at 100 Hz, 35 Hz. More generally, shifted spectra overlap if bandwidth is not properly constrained. A digital filter applied after conversion cannot generally identify which physical frequency produced a given alias.
+
+```mermaid
+flowchart LR
+    HIGH["70 Hz physical sinusoid"] --> SAMPLE["100 samples/s"]
+    LOW["30 Hz candidate sinusoid"] --> SAMPLE
+    SAMPLE --> AMBIG["Ambiguous discrete-time frequency (phase may differ)"]
+    AA["Analog anti-alias attenuation before conversion"] -.-> SAMPLE
+    classDef warn fill:#FEE2E2,stroke:#B91C1C,color:#611A1A;
+    class AMBIG warn;
+```
+
+Example design reasoning: want signals below 20 Hz. Sampling at 40 Hz leaves no practical transition band. Choosing 100 Hz places Nyquist at 50 Hz; still define permissible attenuation and interference above that, evaluate filter order and phase response. A one-pole cutoff alone may not suppress a nearby interfering source adequately. Higher sample rate can help but increases data volume, CPU, radio/storage or power costs.
+
+**Timestamp distinction:** Sensor ODR is internal data generation rate; ADC triggering is sampling; software polling reads whatever is available; logging time may be delayed by a queue. Polling a 50 Hz sensor at 100 Hz can duplicate samples. A 100 Hz sensor polled at inconsistent intervals can miss samples or return multiple in FIFO. Use data-ready event, monotonic timestamps, sequence numbers and overflow counters.
+
+If period is intended to be 10 ms but observed intervals are 9,11,10,15,5 ms, average 10 ms is not enough to describe jitter. Record interval distribution, missing counts and timing source. An FFT computed under uniform sampling assumptions may be misleading with highly irregular timestamps; resampling or methods designed for irregular data may be necessary.
+
+### 9. Discrete-time systems, convolution and spectra
+
+Signals can be studied in time domain (sample values and transients) or frequency domain (periodic components and response). For a linear time-invariant (LTI) system, superposition and time-shift invariance hold. The impulse response h defines output for arbitrary input by convolution:
+
+$$y[n]=\sum_k h[k]x[n-k]$$
+
+A causal FIR uses a finite number of past/present samples. Example h=[0.5,0.5], x=[2,4,8], zero padding before start: y0=1,y1=3,y2=6. If the output includes the final zero-padded tail, y3=4. Define boundary and alignment; this is different from computing an average divided by actual sample count during warm-up.
+
+Transfer function in z-domain for y[n]=0.5x[n]+0.5x[n−1] is H(z)=0.5+0.5z^-1. Evaluate z=e^(jΩ) for frequency response. At DC Ω=0, H=1. At Nyquist Ω=π, H=0. This gives intuition for moving-average smoothing.
+
+#### 9.1 Fourier and FFT interpretation
+
+A length-N uniformly spaced record sampled at fs has duration N/fs under the DFT periodic-window convention and bin spacing Δf=fs/N. For real input, positive/negative frequency magnitudes mirror. At N=256, fs=100 Hz, spacing≈0.390625 Hz. A bin's spacing is not a universal guarantee of frequency estimation accuracy or ability to distinguish close tones under noise/windowing.
+
+Discrete Fourier transform:
+
+$$X[k]=\sum_{n=0}^{N-1}x[n]e^{-j2\pi kn/N}$$
+
+An FFT is an efficient way to compute this transform, often O(N log N); it does not change what the DFT means. Rectangular windows have leakage for off-bin tones. A Hann window reduces sidelobes but changes amplitude normalization and widens the main lobe. Zero padding increases plotted frequency-grid density, not actual information or observation length. Distinguish amplitude spectrum, power spectrum and power spectral density (units differ).
+
+| Term | Practical interpretation |
+| --- | --- |
+| DC bin | Sum/mean-related component |
+| Nyquist frequency | fs/2 for real uniform sampling |
+| Bin spacing | fs/N grid |
+| Leakage | Energy spread due to finite observation and noninteger cycles |
+| Window coherent gain | Scale factor relevant to a tone amplitude |
+| PSD | Power per frequency bandwidth, with normalization dependent on estimator |
+
+#### 9.2 Lab A — prove alias ambiguity without a board
+
+Save as alias_demo.py. A simple O(N²) DFT at selected bins is adequate for a small educational test. The complex factors and sign are explicit.
+
+```python
+import cmath
+import math
+
+def tone(f, fs, count):
+    return [math.cos(2 * math.pi * f * n / fs) for n in range(count)]
+
+def dft_bin(samples, k):
+    n = len(samples)
+    return sum(x * cmath.exp(-2j * math.pi * k * i / n)
+               for i, x in enumerate(samples))
+
+def peak_positive(samples, fs):
+    n = len(samples)
+    k = max(range(1, n // 2 + 1),
+            key=lambda i: abs(dft_bin(samples, i)))
+    return k * fs / n
+
+if __name__ == "__main__":
+    fs, n = 100, 100
+    high = tone(70, fs, n)
+    low = tone(30, fs, n)
+    error = max(abs(x-y) for x,y in zip(high, low))
+    assert error < 1e-10
+    peak = peak_positive(high, fs)
+    assert peak == 30
+    assert peak_positive(tone(65, fs, n), fs) == 35
+    print(f"Maximum sample difference: {error:.3g}")
+    print(f"Alias peaks: {peak:g} Hz and 35 Hz")
+```
+
+![Two verified synthetic examples: aliasing and filter step response](ESE_Core/assets/sampling_filter_comparison.svg)
+
+*Figure: generated from the model in Lab A and the actual fixed-seed CSV in Lab C. The upper curves match exactly at the marked sample times even though their frequencies differ. The lower chart shows the relative delay of causal filters around the step. Neither panel is measured hardware data.*
+
+This uses cosine with matching phase; sinusoids can differ by a sign/phase. The program confirms equality of sampled arrays within floating-point tolerance for the selected pair. It does not simulate analog circuitry. Extend by trying fs=200, then changing observation length and investigating leakage. Keep original sampling conditions explicit.
+
+## Part III — Digital filtering, numeric implementation and sensors
+
+### 10. Moving averages, FIR and IIR
+
+For complete N-sample windows, moving average:
+
+$$y[k]=\frac{1}{N}\sum_{j=0}^{N-1}x[k-j]$$
+
+**E6.** Samples 8,12,15,9,11, N=3. Complete outputs: (8+12+15)/3=11.67; (12+15+9)/3=12; (15+9+11)/3=11.67. Warm-up alternatives: no result until full, average available samples, or specified padding. Never divide by zero. Label the choice.
+
+| N | Benefit | Cost |
+| --- | --- | --- |
+| 1 | No smoothing delay | No reduction of noise |
+| 3 | Simple averaging | Changing signal lags |
+| 10 | Stronger smoothing for some frequencies | Brief events may be attenuated |
+
+For uniform independent white-noise samples with variance σ², average of N has variance σ²/N and std σ/√N. Correlated noise, slow drift, bias, signal changes and overlapping windows complicate this. **M5.** N=5, fs=100 Hz: nominal linear-phase group delay=(5−1)/(2×100)=20 ms, ideal independent noise standard deviation reduces by √5. N=11 at 100 Hz gives 50 ms. N=9 at 200 Hz gives 20 ms. Group delay is meaningful in frequency regions with well-defined phase; it is not end-to-end product delay.
+
+FIR convolution with arbitrary coefficients b0..bM can implement low-pass, high-pass or other response. Linear-phase symmetry (or antisymmetry with applicable constraints) provides predictable group delay, but magnitude varies. A moving average can null selected frequencies yet have poor stopband attenuation elsewhere.
+
+IIR example:
+
+$$y[k]=\alpha x[k]+(1-\alpha)y[k-1],\qquad 0<\alpha\le1$$
+
+Small α makes response slower, larger α follows input more quickly. The discrete pole is 1−α. With fixed sample spacing and continuous first-order RC target τ, an exponential-step matched coefficient is α=1−exp(−Ts/τ). This relation assumes a held-step type input model between updates; alternative discretizations have different response. Example Ts=0.01 s, τ=0.1 s → α≈0.09516.
+
+**Step response:** x changes from 0 to 1, y initial zero, α=0.25. Outputs 0.25,0.4375,0.578125,0.683594. The filter will approach one, not reach it instantly. A median of an odd-width neighborhood can reject isolated spikes, but is nonlinear and has different response. Define causal/trailing median vs offline centered median.
+
+```mermaid
+flowchart LR
+    X["Incoming sample"] --> B["Ring buffer"]
+    B --> SUM["Remove old + add new"]
+    SUM --> DIV["Divide by valid count"]
+    DIV --> Y["Rolling mean"]
+    B --> STAT["Window count and validity"]
+    STAT --> DIV
+```
+
+#### 10.1 Lab B — fixed-capacity C rolling mean
+
+This is a self-contained host-side educational model with capacity 10, input int16_t, running int64_t sum, partial-window policy and status for empty. It intentionally avoids dynamic memory, unbounded loops per update and division by zero. It is single-threaded; concurrent access needs an appropriate synchronization/ownership design. This is an example of a later learning milestone, not an implementation claim about your personal sensor-processor project.
+
+```c
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+
+enum { CAPACITY = 10 };
+typedef struct {
+    int16_t data[CAPACITY];
+    size_t next;      /* slot to overwrite next */
+    size_t count;     /* number of valid slots */
+    int64_t sum;
+} MovingMean;
+
+static void mean_init(MovingMean *m) {
+    *m = (MovingMean){0};
+}
+static void mean_push(MovingMean *m, int16_t sample) {
+    if (m->count == CAPACITY) {
+        m->sum -= m->data[m->next];
+    } else {
+        ++m->count;
+    }
+    m->data[m->next] = sample;
+    m->sum += sample;
+    m->next = (m->next + 1U) % CAPACITY;
+}
+static bool mean_get(const MovingMean *m, double *result) {
+    if (m->count == 0) return false;
+    *result = (double)m->sum / (double)m->count;
+    return true;
+}
+static void require(bool ok, const char *what) {
+    if (!ok) {
+        fprintf(stderr, "FAIL: %s\n", what);
+        exit(EXIT_FAILURE);
+    }
+}
+
+int main(void) {
+    MovingMean m;
+    double y = 123.0;
+    mean_init(&m);
+    require(!mean_get(&m, &y), "empty rejected");
+    require(y == 123.0, "empty preserves output");
+    for (int i = 1; i <= 14; ++i) {
+        mean_push(&m, (int16_t)i);
+        require(mean_get(&m, &y), "nonempty");
+        int oldest = i > CAPACITY ? i - CAPACITY + 1 : 1;
+        require(fabs(y - (double)(oldest + i) / 2.0) < 1e-12,
+                "mean matches independent arithmetic");
+    }
+    mean_init(&m);
+    for (int i = 0; i < 40; ++i) {
+        mean_push(&m, i % 2 != 0 ? INT16_MIN : INT16_MAX);
+        require(m.count <= CAPACITY && m.next < CAPACITY,
+                "bounds preserved");
+    }
+    require(mean_get(&m, &y) && fabs(y + 0.5) < 1e-12,
+            "extrema mean");
+    puts("PASS: empty, warm-up, wrap and signed extrema");
+    return EXIT_SUCCESS;
+}
+```
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -O0 moving_mean.c -lm -o moving_mean
+./moving_mean
+cc -std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG moving_mean.c -lm -o moving_mean
+./moving_mean
+```
+
+Why it works: count increases until full, then stays at capacity. next always points at the slot reused on push. During fill, never subtract an invalid slot; at full remove exactly the oldest value. Sum is maintained across updates. Maximum 10×32767=327670, minimum 10×(−32768)=−327680, both safely within int64_t. If you change capacity, sample type or update order, redo the bound analysis. Empty returns false without writing output; a caller must check success. A production API should document non-null pointer preconditions or handle invalid pointers explicitly.
+
+Reference test idea: keep a separate slow list or deque of the last ten values, calculate each mean by direct sum, and compare every push. Include capacity boundary, wrap many times, same repeated value, negative values and reset. Extend with serialization and exact timestamp policy before claiming it is a sensor component.
+
+#### 10.2 Lab C — compare filter trade-offs on a synthetic signal
+
+The following reproducible Python program creates a synthetic signal with a change in level and independent Gaussian noise from a fixed seed. Compare raw, trailing moving average, causal median and first-order IIR. It writes CSV for optional plotting, and reports both steady-region RMSE and mean step threshold crossing after the known transition. The threshold is an illustrative metric, not a medical event definition.
+
+```python
+import csv
+import math
+import random
+import statistics
+
+def rolling_mean(values, width):
+    if width < 1:
+        raise ValueError("width")
+    return [sum(values[max(0, i-width+1):i+1]) /
+            min(i+1, width) for i in range(len(values))]
+
+def rolling_median(values, width):
+    if width < 1:
+        raise ValueError("width")
+    return [statistics.median(values[max(0, i-width+1):i+1])
+            for i in range(len(values))]
+
+def one_pole(values, alpha):
+    if not 0 < alpha <= 1:
+        raise ValueError("alpha")
+    if not values:
+        return []
+    y = values[0]
+    result = [y]
+    for x in values[1:]:
+        y = alpha*x + (1-alpha)*y
+        result.append(y)
+    return result
+
+def rmse(xs, ys):
+    if len(xs) != len(ys) or not xs:
+        raise ValueError("paired nonempty data required")
+    return math.sqrt(sum((a-b)**2 for a,b in zip(xs,ys))/len(xs))
+
+def first_crossing(values, start, threshold):
+    return next((i-start for i in range(start, len(values))
+                 if values[i] >= threshold), None)
+
+if __name__ == "__main__":
+    assert rolling_mean([8,12,15,9,11], 3)[2:] == [35/3,12,35/3]
+    assert one_pole([0,1,1], 0.25) == [0,0.25,0.4375]
+    assert rolling_median([1,99,1],3)[-1] == 1
+    fs, step, n = 100, 200, 500
+    rng = random.Random(2026)
+    truth = [0.0 if i < step else 1.0 for i in range(n)]
+    noisy = [x+rng.gauss(0,0.12) for x in truth]
+    estimates = {
+        "raw": noisy,
+        "mean_11": rolling_mean(noisy,11),
+        "median_11": rolling_median(noisy,11),
+        "iir": one_pole(noisy,0.15)
+    }
+    steady = list(range(50,step-20))+list(range(step+50,n))
+    for name, values in estimates.items():
+        noise_error = rmse([values[i] for i in steady],
+                           [truth[i] for i in steady])
+        delay = first_crossing(values,step,0.5)
+        delay_ms = None if delay is None else 1000*delay/fs
+        print(name, "steady RMSE", round(noise_error,5),
+              "first 0.5 crossing (ms)", delay_ms)
+    with open("filter_comparison.csv","w",newline="") as f:
+        w=csv.writer(f)
+        w.writerow(["time_s","truth",*estimates])
+        for i in range(n):
+            w.writerow([i/fs,truth[i],*(v[i] for v in estimates.values())])
+```
+
+**Observed host results for this fixed seed (December 2026):**
+
+| Estimate | Steady-region RMSE (normalized units) | First 0.5 crossing after step |
+| --- | ---: | ---: |
+| Raw | 0.12305 | 0 ms |
+| Mean 11 | 0.03583 | 50 ms |
+| Median 11 | 0.04354 | 50 ms |
+| IIR alpha 0.15 | 0.03399 | 40 ms |
+
+The fixed seed supports reproduction. Noise varies within this one generated dataset; do not generalize its ranking to all kinds of noise or sensors. A single first crossing may occur from a noise spike; event detection validation needs a more explicit specification. For meaningful research, report number of seeds/trials, input signal assumptions, delay distribution, false events, and uncertainty. Plot CSV on your Mac or use the data to produce your own report. CPU timing is a separate experiment; a Python performance comparison is not MCU execution timing.
+
+### 11. Fixed-point arithmetic for firmware
+
+A fixed-point representation stores integer r then interprets x=r/S using an explicitly defined positive scale S. Example signed 16-bit S=256: r=256→1.0, r=384→1.5; range −128 to +127.99609375; resolution 1/256.
+
+Original fixed-point arithmetic example: 384×128=49152, divided by 256 gives 192 representing 0.75. Intermediate exceeds signed 16-bit even though final result fits. Widen before multiplying, choose rounding and saturation deliberately. C signed overflow is undefined; unsigned wrap is not automatically desired for measurement.
+
+| Operation | Scaling | Risk |
+| --- | --- | --- |
+| Addition | Same units and scale before sum | Intermediate overflow |
+| Multiplication | Product scale S1×S2 | Widen then rescale |
+| Division | Need preserve desired output scale | Divide by zero, truncation |
+| Saturation | Clamp to representable or defined range | Clipping can hide physical overflow if unmarked |
+| Conversion | Quantize to chosen scale | Rounding and unit mismatch |
+
+**New example:** Signed milli-g values at full-scale 16-bit counts, N=128 moving mean. Sum range [−4194304,4194176] fits signed 32-bit; then consider fractional output. For C11, integer division of negative values truncates toward zero. If a result −3/2 is expected to represent nearest integer, define tie rule instead of assuming arithmetic shift equals division.
+
+**New C fixed-point multiply example:** For a signed stored input with eight fractional bits, multiply two int16_t values using int32_t; worst product 32768²=1,073,741,824 < INT32_MAX. Divide by 256 with specified toward-zero rounding; clamp to signed 16-bit. Note INT16_MIN×INT16_MIN produces 16384 in physical units, outside input representation range, so output saturates.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static int16_t mul_scaled_256(int16_t a, int16_t b) {
+    int32_t product = (int32_t)a * (int32_t)b;
+    int32_t scaled = product / 256;
+    if (scaled > INT16_MAX) return INT16_MAX;
+    if (scaled < INT16_MIN) return INT16_MIN;
+    return (int16_t)scaled;
+}
+int main(void) {
+    if (mul_scaled_256(384, 128) != 192 ||
+        mul_scaled_256(384, -64) != -96 ||
+        mul_scaled_256(-1, 128) != 0 ||
+        mul_scaled_256(INT16_MIN, INT16_MIN) != INT16_MAX ||
+        mul_scaled_256(INT16_MIN, INT16_MAX) != INT16_MIN) {
+        fputs("FAIL\n", stderr);
+        return EXIT_FAILURE;
+    }
+    puts("PASS: signed scale, rounding and saturation");
+    return EXIT_SUCCESS;
+}
+```
+
+For a real system, return a saturation indication when clipping matters. Quantization and arithmetic scaling errors must be included in numeric validation. Compare with a higher-precision reference over valid and boundary inputs, record max absolute/relative errors (relative error is ill-defined near zero), and do not silently compare incompatible units.
+
+<a id="s3"></a>
+
+### 12. Sensor types, signal conditioning and selection
+
+| Type | Measures / illustrates | Important limitations |
+| --- | --- | --- |
+| Thermistor | Temperature-dependent resistance | Nonlinearity, self-heating |
+| RTD | Temperature-dependent resistance, often approx linear in narrow range | Lead resistance, excitation/self-heating |
+| Thermocouple | Potential difference related to temperature difference | Reference junction compensation, small voltage, noise |
+| Shunt / Hall sensor | Current | Voltage drop or magnetic geometry, offset, bandwidth, isolation |
+| Optical / magnetic encoder | Position increments and estimated speed | Edge/count convention, noise, direction, quantization |
+| IMU accelerometer | Specific force in sensor axes | Bias, scale, gravity, vibration and alignment |
+| IMU gyroscope | Angular velocity in sensor axes | Bias integration drift, saturation, temperature |
+| Light/optical sensor | Optical intensity or spectral-band response | Ambient light, geometry, spectral sensitivity |
+| Pressure sensor | Pressure relative to specified reference | Range, units, temperature drift, response time |
+
+The historical [ECEN 5853 public page](https://sites.google.com/colorado.edu/ecen5853/home) discusses energy-system sensing/motors including EV, wind and solar contexts. This workbook focuses on transferable measurement and control foundations; actual syllabus and lab hardware may differ.
+
+#### 12.1 Read datasheets as engineering contracts
+
+Before choosing a sensor, compare range (including expected extremes), bandwidth, noise density/units, errors, sampling and output-data-rate settings, power modes, digital interface voltage, availability, package, calibration support, timestamp/FIFO capacity, and environmental parameters. Typical spec values are not guaranteed maxima. Look for test conditions and min/typ/max columns.
+
+Example hypothetical IMU at ±4g with signed 16-bit scale mapped to ±32768 codes: nominal 8192 counts/g. Raw +4096 counts→+0.5g. Use the actual device's sensitivity and output alignment; some sensors output fewer effective bits left aligned, and signed raw decoding mistakes are common. Calibrate offsets and axis directions. For acceleration vector (0.3,0.4,0.0) in g, magnitude sqrt(0.09+0.16)=0.5g, not arithmetic average.
+
+If a gyroscope has constant measured bias 0.5 deg/s at true zero, integrating for 60 s yields 30 degrees of false rotation before correction under this model. Averaging doesn't remove the bias; calibration, periodic correction, reference fusion and error characterization matter. See [Wearable Systems](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md) for sensor fusion and motion applications.
+
+#### 12.2 Encoders and speed estimation
+
+**M6.** Suppose decoder reports 1024 counts per revolution, already including chosen x4 quadrature decoding. In 50 ms count change=256. Revolutions/sec=(256/1024)/0.05=5; rpm=300. Never multiply by four again unless the count convention requires it. PPR (pulses/revolution), CPR (counts/revolution), and manufacturer terminology may differ.
+
+A quadrature encoder provides two phase-offset channels. Direction is inferred from valid transition order. A four-state cycle in one direction might be 00→01→11→10→00, reverse direction opposite. Simultaneous two-bit change may be invalid under the assumed model; missed transitions, noise and sampling/edge processing affect counts. Determine actual sensor phase convention and direction. Use timestamp and count rollover semantics.
+
+Low speed: fixed window may yield zero counts much of the time; period measurement between successive valid edges may improve resolution but can update slowly and must handle timeout at zero motion. High speed: count over a window or hardware capture often useful. If combining methods, specify switch threshold, wrap behavior, stale result and zero-division guard.
+
+**New exercise:** 2048 counts/rev, 0.1 s interval, 1024 net counts: 300 rpm. If count estimate quantizes by one count, that window's speed increment is 60/(2048×0.1)≈0.293 rpm. Shortening window to 0.01 s increases quantized step to 2.93 rpm. This simple calculation illustrates a responsiveness versus resolution trade-off, ignoring edge timing uncertainty.
+
+## Part IV — Feedback and motor concepts (simulation-first)
+
+<a id="s4"></a>
+
+### 13. General DC motor theory
+
+An actuator changes a physical process. Sensing done well does not guarantee control done well. This section uses generic educational DC motor, fan or thermal process models to explain units and feedback. It contains no commissioning procedure or device-specific drive tuning.
+
+For a simplified brushed DC motor with linear torque/back-EMF and viscous loss:
+
+$$V=L\frac{di}{dt}+Ri+K_e\omega$$
+$$J\frac{d\omega}{dt}=K_t i-b\omega-\tau_L$$
+
+| Symbol | Meaning | Unit |
+| --- | --- | --- |
+| V | Applied voltage | V |
+| i | Winding current | A |
+| L | Inductance | H |
+| R | Resistance | Ω |
+| ω | Angular speed | rad/s |
+| Ke | Back-EMF constant | V/(rad/s) |
+| Kt | Torque constant | N·m/A |
+| J | Moment of inertia | kg·m² |
+| b | Viscous friction coefficient | N·m/(rad/s) |
+| τL | Load torque | N·m |
+
+With consistent SI conventions Ke and Kt can be numerically equal but not interchangeable units. The model omits magnetic saturation, nonlinear friction, heating, gearing/backlash, switching effects, driver and mechanical constraints.
+
+**M7.** 6 V source, R=2 Ω, stalled speed zero, simplified steady winding-current model ignoring driver: I=V/R=3 A. This does not mean current instantly becomes 3 A; winding inductance limits its rate of change. Real actuator startup and stall conditions are safety/thermal/power concerns, not derived from the normal no-load current alone.
+
+PWM specifies switching duty. Average-voltage approximation depends on topology and sufficiently suitable switching/plant assumptions. Duty is not equal to speed percentage due to torque, load, back EMF and losses. A bidirectional bridge provides alternate current paths; hardware requires qualified design, appropriate protection, dead-time/recirculation considerations and safe constraints. A microcontroller GPIO is a logic signal, not a motor power supply. Do not infer a physical driver or supply from these teaching numbers.
+
+#### 13.1 Public textbook model and steady-state calculation
+
+University of Michigan [Control Tutorials for MATLAB and Simulink: DC Motor Speed, System Modeling](https://ctms.engin.umich.edu/CTMS/?example=MotorSpeed&section=SystemModeling) provides an open educational model using J=0.01, b=0.1, K=0.01, R=1, L=0.5 in consistent SI units and a linear no-load assumption. This workbook paraphrases the concept and separately derives the steady-state value, not a reproduction of their entire lesson.
+
+**M8.** At steady no-load (derivatives zero, τL=0), i=bω/Kt. Substitute into V=Ri+Keω:
+
+$$\omega=\frac{VK_t}{Rb+K_eK_t}$$
+
+At V=1, numbers above give ω≈0.0999001 rad/s, consistent with the public teaching model's ~0.1 rad/s. This is a modeled value, not a measurement of a real motor or a recommended controller setting. With a load term, the expression changes; real systems are constrained by current, heating and mechanical response.
+
+For an introductory controls course, differentiating both state equations or applying the Laplace transform to zero-initial linear systems yields a transfer function from voltage to speed with denominator (Js+b)(Ls+R)+KtKe. Transfer function is a model of input/output dynamics under assumptions, not of every physical effect.
+
+<a id="s5"></a>
+
+### 14. Feedback, error, PI and saturation
+
+```mermaid
+flowchart LR
+    R["Reference r"] --> ERR["Error e = r - y"]
+    ERR --> C["Controller"]
+    C --> SAT["Bounded control output u"]
+    SAT --> P["Process / plant"]
+    P --> Y["Measured result y"]
+    Y --> ERR
+    DIST["Disturbance"] --> P
+```
+
+| Term | Definition |
+| --- | --- |
+| Setpoint/reference r | Desired measured variable value |
+| Measurement y | Observed/estimated variable |
+| Error e | Often r−y |
+| Control output u | Command to plant interface, in specified units/range |
+| Plant | Physical process or mathematical model |
+| Disturbance | External influence |
+| Saturation | Limit on output or process range |
+
+P response is proportional to current error. I accumulates error×time, reducing some persistent deviations. D responds to change rate and can amplify measurement noise. A feedback loop includes sensor and filter delay, computation and actuator response; increasing gains is not universally beneficial.
+
+**P example:** desired speed 100 rpm, measured 90 rpm, e=10 rpm. With arbitrary educational Kp=0.02 per rpm and output normalized 0..1, P term=0.2. That number is a control command, not instant physical speed.
+
+Discrete PI may be formed as I[k]=I[k−1]+Ki Ts e[k], u[k]=Kp e[k]+I[k] before saturation. Ki units must be consistent with output/error·time. Alternatively integrate eTs in an accumulator and multiply by Ki. Keep the convention consistent; do not apply Ki twice.
+
+**E7 — PI update:** Kp=0.5, Ki=2/s, Ts=0.1 s, initial I=0, error sequence 1,1,0.5. I=[0.2,0.4,0.5], u=[0.7,0.9,0.75] under normalized units without output clipping.
+
+**M9 — Saturation and windup.** Desired=10, measurement=0, Kp=0.2, Ki=0.5, dt=0.1, integrated error initially zero. Integrated error updates to 1; u_raw=0.2×10+0.5×1=2.5. Output clamp [0,1] gives 1. Integral state still increased. Repeated clamping alone does not prevent accumulation, which may delay recovery after setpoint changes. Anti-windup strategies include conditional integration (avoid accumulating further into saturation) or a back-calculation approach tied to the actual bounded command. Each is part of a specified numerical model, not a universal tuning recipe.
+
+#### 14.1 Conceptual performance metrics
+
+| Metric | Meaning | Caution |
+| --- | --- | --- |
+| Rise time | Time to move through defined fraction range | Specify bounds (such as 10–90%) |
+| Overshoot | Amount above target relative to stated baseline | Need target/sign and definition |
+| Settling time | Enter and stay within chosen tolerance band | Finite test does not prove future behavior |
+| Steady-state error | Residual difference after transient | Integral may reduce some biases; saturation can prevent it |
+| Stability | Bounded response under model conditions or other formal criterion | One good step plot is insufficient |
+| Control effort | Command magnitude / duration / energy proxy | Not automatically physical actuator energy |
+
+First-order response y(t)=1−e^(−t/τ) has roughly 63.2% rise by τ and 95% by 3τ. The analogy with RC circuit is useful: finite-rate processes cannot change instantly. Real feedback can oscillate, saturate, encounter delay and have nonlinearities. Model stability and physical safety require different evidence. Do not connect this workbook's numerical gains to real equipment.
+
+#### 14.2 Lab D — software-only generic thermal-like process
+
+A normalized first-order plant is modeled by dy/dt=(u−y)/τ with bounded u in [0,1]. The setpoint is temporarily above plant capability, then falls to a reachable value; the observation lasts 20 s. Compare unrestricted integral accumulation and a conditional-integration PI. No actual hardware interaction occurs. Constants are arbitrary for illustration. This lab does not control a motor or other physical device.
+
+```python
+import math
+
+def clip(x, lo=0.0, hi=1.0):
+    return max(lo, min(hi,x))
+
+def simulate(dt, antiwindup):
+    if not 0 < dt <= 0.1:
+        raise ValueError("simulation step out of teaching range")
+    tau, kp, ki = 0.8, 0.7, 0.9
+    y = integral = 0.0
+    rows = []
+    for k in range(round(20/dt)):
+        t = k*dt
+        reference = 1.5 if t < 5.0 else 0.3
+        error = reference-y
+        candidate = integral + ki*dt*error
+        raw = kp*error+candidate
+        pushing_high = raw > 1 and error > 0
+        pushing_low = raw < 0 and error < 0
+        if not antiwindup or not (pushing_high or pushing_low):
+            integral=candidate
+        command=clip(kp*error+integral)
+        rows.append((t,reference,y,command,integral))
+        # Forward Euler for a software-only strictly first-order process.
+        y += dt*(command-y)/tau
+        if not (math.isfinite(y) and 0 <= y <= 1+1e-12):
+            raise RuntimeError("plant state outside modeled bounds")
+    return rows
+
+def recovery_time(rows, tolerance=0.03):
+    # First sampled time after the change when the rest of this finite
+    # observed run remains within tolerance. Not an infinite-time proof.
+    suffix_ok=True
+    first=None
+    for t,r,y,u,i in reversed(rows):
+        if t < 5:
+            break
+        suffix_ok = suffix_ok and abs(y-r) <= tolerance
+        if suffix_ok:
+            first=t-5
+    return first
+
+if __name__ == "__main__":
+    for dt in (0.02,0.01):
+        base=simulate(dt,False)
+        guarded=simulate(dt,True)
+        print("dt",dt,
+              "recovery without guard",recovery_time(base),
+              "with guard",recovery_time(guarded))
+        assert all(0 <= row[3] <= 1 for row in base+guarded)
+        assert max(row[4] for row in guarded) < max(row[4] for row in base)
+        a,b=recovery_time(base),recovery_time(guarded)
+        assert a is not None and b is not None and b < a
+```
+
+**Observed software-only results:** dt=0.02 s: recovery 7.04 s without conditional integration, 1.64 s with it. dt=0.01 s: 7.03 s versus 1.67 s. These are finite simulated settling measurements under the stated metric and arbitrary normalized plant, not physical response times.
+
+Simulation uses separate plant and controller calculations. It does not set the measurement equal to desired value. Euler integration has step-size error; repeat with half step and compare trajectories and metrics. Changing dt in this simple model changes both controller sample interval and numerical integration; a more rigorous simulation holds controller period fixed and separately refines plant integration. Distinguish an observed recovery over the finite run from stability guarantees. Do not export arbitrary gains or loop timing to a physical system.
+
+## Part V — Evidence, measurement and study
+
+### 15. Measurement and statistics
+
+| Quantity | Definition / use | Common mistake |
+| --- | --- | --- |
+| Mean | Sum/count, center | Outlier sensitivity |
+| Median | Middle sorted sample or middle-pair average | Computing it on unsorted values |
+| Standard deviation | Spread using declared estimator (population n or sample n−1) | Treating it as bias |
+| Bias | Mean paired error relative to reference | Assuming reference exact |
+| MAE | Mean absolute error | Mixing units or removing hard cases |
+| RMSE | sqrt(mean squared paired error) | Combining unmatched timestamps |
+| Latency | Event to output time across defined boundaries | Reporting only average |
+| Precision | Repeatability under stated conditions | Equating with ADC bits |
+
+Example errors −2,0,1 (units): bias=−1/3, MAE=1, RMSE=sqrt(5/3)=1.291. A reference may itself be uncertain; state it. Sample rate and timestamp integrity affect how comparisons align. For tasks like detecting a motion event, define expected event, true/false positives, false negatives, operating conditions and delay; use held-out data, not only convenient synthetic stimuli.
+
+#### 15.1 Build a practical reproducible report
+
+1. State question and hypothesized effect, e.g. whether a longer averaging window decreases steady noise while increasing step delay.
+2. Fix input, sample rate, units, reference, seeds, test duration and output alignment.
+3. Keep raw CSV and transformed output with parameter/version record.
+4. Report both noise metric and transient metric. Add startup/warm-up, invalid data and saturation cases.
+5. Plot labeled axes and units, avoid visual cherry-picking; include repeated trials or group variation.
+6. Separate measured on-host time from modeled embedded time and future physical measurements.
+7. Reflect on assumptions, variance, systematic error and limits of generalization.
+8. For real hardware later, record exact board/sensor part and firmware commit, conditions, calibration, clock basis, measured transaction timing and data-loss evidence.
+
+No synthetic physiological signal proves diagnostic accuracy. No simulated electronics proves a PCB works. See [Verification](ESE_Core/09_Verification_and_Reliability.md) for evidence levels and project criteria.
+
+<a id="s6"></a>
+
+## Exercises and worked answers
+
+Attempt before expanding. State assumptions, show units, and check that input and output quantities are not confused.
+
+### A. Electrical and analog foundations
+
+1. 200 Hz sample rate: sample interval in ms?
+2. 3.3 V divider R1=R2=10 kΩ unloaded: output?
+3. RC with 100 kΩ and 100 nF: time constant?
+4. 10-bit ADC, 3.3 V span: ideal bin width?
+5. 100 Hz sampling, 65 Hz tone: alias?
+6. Moving average N=5→11: what changes in delay and smoothing?
+7. Why reading a sensor at 100 Hz doesn't prove new samples generated at 100 Hz?
+8. Gain three, input 0.8 V: modeled output? Can a 2.0 V input range accept it?
+9. A first-order low-pass at f=fc: magnitude ratio and phase?
+10. A 3.3 V unloaded 10 kΩ/10 kΩ divider is loaded by another 10 kΩ to ground. New Vout?
+
+<details>
+<summary>Answers</summary>
+
+1. 5 ms.
+2. 1.65 V.
+3. 0.01 s=10 ms.
+4. 3.3/1024≈3.223 mV.
+5. 35 Hz.
+6. More smoothing in relevant regions, nominal group delay increases from 2 to 5 samples for full linear-phase windows with uniform spacing. Brief events may be reduced.
+7. Internal ODR, duplicates, lost records, interrupts and queue delays differ; use acquisition timestamps/status.
+8. Ideal output 2.4 V exceeds 2.0 V conversion range, so must consider clipping and valid electrical input conditions.
+9. 1/√2 about −3.01 dB, phase −45°.
+10. Lower branch 5 kΩ effective; Vout=3.3×5/(10+5)=1.1 V.
+
+</details>
+
+### B. Sensor acquisition and filtering
+
+11. Ten-bit ADC, 2.5 V span: ideal LSB?
+12. 2048 counts/rev, 0.1 s window, 1024 counts: speed?
+13. Moving average N=9, fs=200 Hz: group delay?
+14. Why might increasing Ki worsen feedback?
+15. For q=3.3/4096, quantify ±half-LSB in mV under ideal midpoint reconstruction.
+16. A digital signal is sampled at 80 Hz, with unwanted 68 Hz tone. Alias frequency and earliest place to attenuate it?
+17. Raw codes 500 and 2500 map to references 2 and 12 units, respectively. Slope, intercept, and predicted 1500 code?
+18. Independent zero-mean σ=0.4,0.3 units: combined std? If worst-case aligned bounds?
+19. fs=256 Hz, N=512: DFT bin spacing and duration?
+20. For α=0.25, previous filtered 0.4, new input 1.2: update?
+21. Why should startup partial windows be excluded or labeled when comparing steady noise?
+
+<details>
+<summary>Answers</summary>
+
+11. 2.5/1024=2.4414 mV.
+12. 1024/2048/0.1=5 rev/s=300 rpm.
+13. (9−1)/(2×200)=0.02 s.
+14. Can increase overshoot, oscillation and windup due to dynamics/limits/delay.
+15. ±0.402832 mV.
+16. 12 Hz; use appropriate analog filtering before sampling.
+17. a=10/2000=0.005 units/count, b=2−2.5=−0.5, code 1500→7.
+18. RSS=sqrt(.16+.09)=0.5; aligned worst bounds=0.7.
+19. 0.5 Hz; N/fs=2 s.
+20. 0.25×1.2+0.75×0.4=0.6.
+21. Partial averaging has different variance and transient behavior, and IIR initialization can dominate early samples.
+
+</details>
+
+### C. Engineering application
+
+22. N=10 signed 16-bit sensor samples: compute sum's extrema and minimum signed bit count.
+23. ADC output code near full scale most of the time. What checks distinguish physical high signal from AFE clipping, poor reference and decode error?
+24. A 100 Hz stream has 17 missed samples out of 1000 expected. What fraction lost? Why are evenly spaced synthetic replacement samples not equivalent to measured samples?
+25. A 0.1 s encoder window has zero pulses. Can you report instantaneous physical speed exactly zero?
+26. Compare latency of an algorithm (2 ms), sample interval (10 ms), linear-phase filter delay (50 ms), queued output (15 ms modeled). What is the modeled total waiting bound using nearly a full period sampling wait if all terms apply sequentially? Is group delay a hard event bound?
+27. Plan a calibration experiment without a board: which evidence can you simulate and which requires a reference sensor?
+28. Why compare PI controller with/without anti-windup using unreachable setpoint and subsequent reachable setpoint in a software-only process?
+
+<details>
+<summary>Answers</summary>
+
+22. Min=−327680, max=327670. Signed 20 bits covers −524288 to +524287; 19 bits would be insufficient. Use an appropriate supported integer width and check arithmetic promotions.
+23. Inspect raw status and validity, actual configured full scale/reference, known test inputs, conversion interpretation and AFE/documented operating limits. A calibrated value alone cannot distinguish them.
+24. 17/1000=1.7%. Interpolated or filled samples introduce assumptions, not new physical observation; label missing data.
+25. No. Motion slower than the quantization step, transition outside window, missing edge or invalid sensor may yield zero counts. Define resolution and timeout.
+26. Rough modeled total nearly 10+2+50+15=77 ms under sequential assumptions, ignoring other costs. Group delay refers to frequency-domain phase, not a universal worst-case threshold response bound; measure end-to-end under realistic events.
+27. Synthetic truth, perturbations, fitting and residual calculations can be tested; reference uncertainty, actual nonlinearity/drift, device behavior and environmental dependence require appropriate physical measurement.
+28. Sustained saturation exposes integral accumulation; later recovery differentiates strategies. Results are model-specific, not real-hardware gains or safety proof.
+
+</details>
+
+## Portfolio progression
+
+- [ ] Explain every block of the signal chain from a raw code to named units.
+- [ ] Calculate RC settling, ideal ADC quantization and a divider under load.
+- [ ] Run alias demonstration and analyze what information is lost.
+- [ ] Implement a rolling window in C with independent reference tests and demonstrated safe arithmetic.
+- [ ] Compare three filters on repeatable synthetic data; plot CSV and report noise/transient trade-offs.
+- [ ] Compare fixed-point arithmetic with an appropriate reference and log saturation.
+- [ ] Complete a software-only process/feedback simulation with explicit assumptions and recovery metric.
+- [ ] Later choose a sensor supported by actual target board; read datasheet, establish timestamps and verify calibrated measurements.
+- [ ] Write a README naming observed results, tested cases, original contribution and limitations instead of implying hardware work not done.
+
+## Primary sources and learning materials
+
+| Source | Recommended focus |
+| --- | --- |
+| [MIT 6.002 Circuits and Electronics](https://ocw.mit.edu/courses/6-002-circuits-and-electronics-spring-2007/) | Resistive networks, analog/digital abstraction, energy storage, first/second-order dynamics, amplifiers |
+| [MIT 6.003 Signals and Systems](https://ocw.mit.edu/courses/6-003-signals-and-systems-fall-2011/) | Continuous/discrete signals, LTI, Fourier, Laplace/Z transforms, sampling and feedback |
+| [MIT lecture: Convolution](https://ocw.mit.edu/courses/6-003-signals-and-systems-fall-2011/resources/lecture-8-convolution/) and [Sampling](https://ocw.mit.edu/courses/6-003-signals-and-systems-fall-2011/resources/lecture-21-sampling/) | Direct derivation and illustrations from the public course |
+| [UT Austin embedded systems](https://users.ece.utexas.edu/~valvano/Volume1/IntroToEmbSys/) | Sensor data acquisition, GPIO, ADC, timers and embedded control |
+| [UT Austin ADC chapter](https://users.ece.utexas.edu/~valvano/mspm0/ebook/Ch7_ADC.htm) / [Data Acquisition](https://users.ece.utexas.edu/~valvano/Volume1/E-Book/C14_ADCdataAcquisition.htm) | Acquisition models and platform-specific examples |
+| [NXP UM10204 rev. 7.0](https://www.nxp.com/docs/en/user-guide/UM10204.pdf) ([identical revision hosted on NXP Community](https://community.nxp.com/pwmxy87654/attachments/pwmxy87654/other/18306/1/UM10204_I2CSpec.pdf?inline=true)) | I²C electrical levels, timing and transfer conditions |
+| [TI low-power MCU article](https://www.ti.com/document-viewer/lit/html/sszta01) | Clock and duty-cycle energy considerations |
+| [Analog Devices MT-001](https://www.analog.com/media/en/training-seminars/tutorials/MT-001.pdf) | Derivation of ideal ADC quantization SNR under stated assumptions |
+| [Analog Devices Types of ADCs and DACs](https://www.analog.com/en/resources/technical-articles/types-of-adcs-and-dacs.html) | Acquisition/settling and converter categories |
+| [Analog Devices Data Acquisition Signal Chains](https://www.analog.com/en/resources/analog-dialogue/articles/ac-and-dc-data-acquisition-signal-chains-made-easy.html) | Sampling, reference, analog front end and noise |
+| [ECEN 5853 historical course page](https://sites.google.com/colorado.edu/ecen5853/home) | Subject context; check current course details separately |
+| [Michigan CTMS Motor Speed: Modeling](https://ctms.engin.umich.edu/CTMS/?example=MotorSpeed&section=SystemModeling) and [System Analysis](https://ctms.engin.umich.edu/CTMS/?example=MotorSpeed&section=SystemAnalysis) | Generic educational plant equations and modeled steady-state response; official indexed content supports the comparison when direct page access fails |
+
+The original E/M examples are retained as distinct worked models plus new questions and code. The numerical examples are not paid textbook solutions, physical measurements or course-specific guaranteed exams. Source links are for study; follow the particular model assumptions and vendor documentation when applying a result. [check_practical_models.py](ESE_Core/examples/check_practical_models.py) contains additional host-only numerical checks.
+
+
+**Verification record, December 2026:** both C examples compiled and passed with C11, strict warnings, debug and optimized NDEBUG flags. All three standalone Python labs ran successfully, including CSV generation and two simulation time steps. Nine Mermaid diagrams parsed successfully, and the synthetic signal chart was visually inspected. No board, circuitry, analog capture or physical actuator validation was performed.

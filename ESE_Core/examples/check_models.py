@@ -24,6 +24,8 @@ def response_times(tasks):
     return answers
 
 def check():
+    if not __debug__:
+        raise RuntimeError('Run this assertion-based check without python -O')
     assert 100 + 8 + 3 + 2 + 1 == 114
     assert ((0xFFFF & ~(7 << 4)) | (5 << 4)) == 0xFFDF
     assert 32 - (8 + 3*2 + 6 + 4) == 8

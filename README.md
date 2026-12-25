@@ -1,177 +1,161 @@
 # Master-Prep
 
-## Beginner-first study edition
+**A practical graduate-level preparation library for embedded systems, firmware, wearable devices and hardware–software engineering.**
 
-Start with [Foundations — Concepts, Vocabulary, and Learning Map](Foundations.md). These notes are organized around the foundations of computing and embedded systems, rather than one project or a particular course syllabus. Read each subject's introductory guide first, then return for worked examples, implementation details, and advanced topics.
+An independent, English-language learning resource built around clear explanations, original worked examples, diagrams, exercises and reproducible implementations. This is not an official university syllabus, a completed personal portfolio, or evidence of real-device testing. Closely related subjects are integrated; the earlier editions remain available in Git history.
 
-| Learning stage | Notes |
-| --- | --- |
-| Shared foundations | [Foundations](Foundations.md) |
-| Digital reasoning and data | [Logic Design](Logic_Design.md), [Data Structures](Data%20Structures%20notes.md) |
-| How computers work | [Computer Organization](Computer_Organization_and_Design.md), [Computer Architecture](Computer_Architecture.md) |
-| Embedded-system fields | [Seven subject guides](ESE_Core/README.md) |
+## Start here
 
-The subject notes use Traditional Chinese explanations with English technical terms, GitHub callouts, visual concept maps, worked examples, and source references. Course mappings and projects below are optional background, not the required learning sequence. The notes introduce the main field concepts and provide routes to deeper study; they are not a claim of exhaustive coverage of every research topic.
+Begin with [Computing Foundations, C/C++ and Firmware Development](C_Programming_and_Debugging.md) if implementation experience is limited. Work one example at a time: predict, implement, run, debug and explain. Use the independent project specifications only after you understand the corresponding fundamentals.
 
+### Integrated workbooks
 
+| Stage | Workbook | What you should be able to demonstrate |
+| --- | --- | --- |
+| 1 | [Computing Foundations, C/C++ and Firmware Development](C_Programming_and_Debugging.md) | Build and debug a C program; explain arrays, pointers, types, tests and Git |
+| 2 | [Data Structures and Algorithms for Embedded Systems](Data%20Structures%20notes.md) | Select representations, reason about complexity, implement a bounded buffer |
+| 3 | [Logic Design and Programmable Logic](Logic_Design.md) | Design combinational and sequential circuits, FSMs, RTL and testbenches |
+| 4 | [Computer Organization, Architecture and Embedded Systems](Computer_Architecture.md) | Trace ISA execution, memory, caches and system data flow; quantify budgets |
+| 5 | [Electronics, Signals, Sensors and Feedback](Electronics_and_Signals.md) | Explain circuits, ADC, sampling, calibration, filters and generic process models |
+| 6 | [Embedded System Design and Peripheral Driver Engineering](ESE_Core/01_Embedded_System_Design.md) | Define interfaces and trace registers, I/O, interrupts, DMA and integration |
+| 7 | [Embedded Software, Operating Systems, Concurrency and Real-Time Systems](ESE_Core/03_Embedded_Software_and_Linux.md) | Analyze scheduling, synchronization, POSIX, Linux and resource bounds |
+| 8 | [IoT Firmware, Embedded Networking, Security and Industrial IoT](ESE_Core/04_IoT_Firmware_and_Industrial_IoT.md) | Design delivery, framing, recovery, networking and security boundaries |
+| 9 | [Low-Power Embedded Design, Power Delivery and PCB Signal Integrity](ESE_Core/05_Low_Power_Embedded_Design.md) | Model energy, sleep and wake costs, electrical constraints and PCB considerations |
+| 10 | [Verification, Reliability and Reproducible Engineering](ESE_Core/09_Verification_and_Reliability.md) | Specify test criteria, check invariants and report limitations |
+| 11 | [Wearable Systems, Embedded AI and Computer Vision](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md) | Analyze motion and optical signals, inference, data quality and embedded trade-offs |
+| 12 | [Applied Mathematics and Digital Signal Processing](Applied_Mathematics_and_DSP.md) | Derive calibration, discrete filters, spectral features and synthetic estimation; quantify uncertainty |
+| 13 | [Graduate Curriculum and Advanced Elective Foundations](ESE_Core/11_Graduate_Curriculum_and_Electives.md) | Connect fundamentals to coursework, compiler construction, scale and formal methods |
+| Practice | [Mac-First Portfolio Projects](ESE_Core/Projects.md) | Plan nine projects including an optional wearable capstone; build and verify one at a time |
+| Language | [Technical English Vocabulary and Phrases](Technical_English_Vocabulary_and_Phrases.md) | 144 specialized terms and natural academic/workplace expressions, English definitions, usage and distinctions |
 
-Personal study notes for strengthening electrical engineering and computer science fundamentals before graduate study, with an emphasis on embedded systems and the hardware–software interface.
+For detailed curricular coverage, read the [ESE core reading guide](ESE_Core/README.md). Six older filenames are retained as navigation pages for compatibility: Foundations, Computer Organization, Real-Time Systems, Sensors and Motors, Programmable Logic, and Embedded Systems Architecture. Use the canonical workbooks above for current content.
 
-This repository connects **data structures, digital logic, computer organization, and computer architecture** through explanations, worked examples, exercises, and references.
+```mermaid
+flowchart TD
+    F["C and foundations"] --> D["Data structures"]
+    F --> A["Computer architecture"]
+    L["Logic and FPGA"] --> A
+    E["Electronics and sensors"] --> M["Embedded drivers"]
+    A --> M
+    D --> M
+    M --> R["RTOS and embedded Linux"]
+    M --> I["IoT and power"]
+    R --> W["Wearable and embedded AI"]
+    I --> W
+    E --> W
+    Math["Applied math and DSP"] --> W
+    V["Verification and engineering English"] -.-> F
+    V -.-> W
+    W --> P["Project and research evidence"]
+```
 
-## Start Here
+## How to study
 
-| Topic | Notes | Focus | Current scope |
-| --- | --- | --- | --- |
-| Data Structures | [Data Structures notes.md](Data%20Structures%20notes.md) | Data representation, common structures, and programming examples | Existing study draft; not audited as part of the architecture update |
-| Logic Design | [Logic_Design.md](Logic_Design.md) | Boolean algebra, K-maps, combinational/sequential circuits, counters, FSMs, memory, and HDL | CH0–CH9 completed as foundation-to-intermediate study notes, with worked examples and sources |
-| Computer Organization and Design | [Computer_Organization_and_Design.md](Computer_Organization_and_Design.md) | Representation, RV32I, datapaths, control, pipelines, caches, and I/O | Structured foundation notes with worked examples and sources |
-| Computer Architecture | [Computer_Architecture.md](Computer_Architecture.md) | Performance, Amdahl's law, prediction, memory systems, multicore, and Roofline | Foundation-to-intermediate notes, with introductory advanced topics |
+- **First pass:** read the overview, diagrams, terminology, and the first example. Explain the problem in plain English.
+- **Second pass:** reproduce calculations and trace state on paper. Hide the answer until you have tried.
+- **Third pass:** build a working example, add normal and failure tests, and record the command and observed result.
+- **Fourth pass:** adapt the concept to a project. State what is known from simulation or host tests versus actual hardware measurement.
 
-**Language:** This README is in English. The logic design, architecture, and organization notes use Traditional Chinese explanations with English technical terms. The data structures draft contains both languages.
+Use CLion on a Mac for host C/C++ projects. Start with a compiler, CMake, Git, and Python. A Linux environment is needed for genuinely Linux-specific APIs or build systems. RISC-V examples teach ISA concepts and do not execute natively on Apple silicon or Raspberry Pi 3. Confirm actual course-specific tools with the instructor rather than buying a new machine prematurely.
 
-## ESE Core Preparation Notes
+## Reproducible teaching examples
 
-The [ESE Core Study Guide](ESE_Core/README.md) adds seven Traditional Chinese notes with English technical terms, researched on **September 29, 2026 (Asia/Taipei)**.
+Use the [host verification runner](ESE_Core/examples/run_host_checks.py) to execute the nine standalone Python checks and four standalone C programs in debug/release modes. Optional `--rtl` also runs the Icarus Verilog lab, and `--sanitizers` adds supported host ASan/UBSan checks. Run assertion-based Python scripts without `-O`. These are host/reference checks, not target validation.
 
-| Course mapping | Notes |
-| --- | --- |
-| ECEN 5613 | [Embedded System Design](ESE_Core/01_Embedded_System_Design.md) |
-| ECEN 5623 | [Real-Time Embedded Systems](ESE_Core/02_Real_Time_Embedded_Systems.md) |
-| ECEN 5813 + 5713 | [Embedded Software and Advanced Embedded Linux](ESE_Core/03_Embedded_Software_and_Linux.md) |
-| ECEN 5823 + 5773 extension | [IoT Firmware and Industrial IoT](ESE_Core/04_IoT_Firmware_and_Industrial_IoT.md) |
-| ECEN 5833 | [Low Power Embedded Design](ESE_Core/05_Low_Power_Embedded_Design.md) |
-| ECEN 5853 | [Embedding Sensors and Motors](ESE_Core/06_Embedding_Sensors_and_Motors.md) |
-| ECEN 5863 | [Programmable Logic Embedded Design](ESE_Core/07_Programmable_Logic_Embedded_Design.md) |
+```sh
+python3 ESE_Core/examples/run_host_checks.py
+python3 ESE_Core/examples/run_host_checks.py --rtl
+```
 
-The official ESE page currently describes choosing **any five core courses**, not taking all seven as individually mandatory courses. This independent study guide covers the seven courses in the supplied list; it is not an official syllabus or a substitute for the applicable catalog and advisor-approved degree plan.
-
-Each note includes explanations, explicit assumptions, original textbook-style examples, applications, exercises with answers, and sources. Public textbook examples are identified separately. The software note combines the introductory and advanced courses; Industrial IoT is a related extension rather than a claimed official two-course sequence.
-
-[Eight Mac-first project specifications](ESE_Core/Projects.md) provide interfaces, milestones, acceptance tests, deliverables, and optional hardware upgrades. All complete projects are **planned**. Six MVPs prioritize native macOS; Linux-specific work uses a suitable Linux environment. The public Spring 2026 ECEN5713 page still specifies an x86-64 host, so an M2 self-study workflow is not claimed to match the supported classroom environment.
-
-Small verification examples are included:
+To run individual examples from the repository root (use the exact compiler and simulator installed on your machine):
 
 ```sh
 python3 ESE_Core/examples/check_models.py
+python3 ESE_Core/examples/check_practical_models.py
+cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Werror -g -O0 ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_lab
+/tmp/host_stats_lab
 cc -std=c11 -Wall -Wextra -Werror ESE_Core/examples/firmware_core.c -o /tmp/firmware_core
 /tmp/firmware_core
 ```
 
-These were run in the preparation environment: numerical checks, RTA pass/fail cases, 65,536 saturating-adder reference inputs, and C decoding/overflow/ring-buffer tests. No new RTL simulation, Buildroot build, full network project, or hardware measurement is claimed. The sensor note discloses the limited retrieval available for the CTMS motor example.
-
-## Learning Goals
-
-- Explain how source-level operations become instructions and hardware activity.
-- Trace integer representations, register values, memory addresses, and simple instruction sequences.
-- Understand the roles of the datapath, control unit, pipeline, cache, and virtual memory.
-- Evaluate performance using explicit assumptions, equations, and meaningful baselines.
-- Relate these ideas to embedded projects and Raspberry Pi development.
-- Build the habit of checking specifications and reproducing calculations instead of memorizing unsupported claims.
-
-## Recommended Learning Path
-
-1. **Programming and digital logic:** Review arrays and pointers, then work through Logic Design CH0–CH7: representation, Boolean algebra, combinational circuits, timing, counters, and FSMs. CH8–CH9 introduce memory, HDL, and implementation concerns.
-2. **Organization, Sections 2–5:** Study integer/floating-point representation, RV32I instructions, arrays, loops, and calling conventions.
-3. **Organization, Sections 6–9:** Follow datapaths and control signals; work through pipeline hazards, cache fields, and I/O mechanisms.
-4. **Architecture, Sections 2–6:** Calculate CPU time, speedup, AMAT, and address translation.
-5. **Architecture, Sections 7–9:** Introduce coherence, consistency, parallelism, accelerators, and embedded-system trade-offs.
-6. **Practice and verify:** Complete the exercises, run the small code examples, and record your own measurements.
-
-The organization and architecture documents intentionally overlap at their boundary: **organization** explains how the machine works; **architecture** uses that foundation to reason about design choices and performance. Course titles vary, so this is a reading convention for this repository.
-
-## What the New Notes Include
-
-- Linked tables of contents and consistent section numbering.
-- Definitions, formulas with units, and clearly stated modeling assumptions.
-- The architecture and organization pair contains **22 original textbook-style worked examples**, plus concise discussions of two identified examples from the public textbook *Dive Into Systems*.
-- Logic Design adds **28 original textbook-style worked examples**, 15 practice questions with answers, and an independently derived D-flip-flop solution to the enabled counter specification identified as Plantz Chapter 5, Example 5-a.
-- Practice questions with expandable answers.
-- A complete C bit/byte inspection example and a Python direct-mapped cache model.
-- Logic truth tables, K-maps, FSM diagrams, a Python verification script, and a SystemVerilog sequence detector with explicit validation limits.
-- RV32I assembly examples and a register-by-register walkthrough.
-- Practical connections to image processing, sensor systems, memory layout, and Raspberry Pi development.
-- Section-level source identifiers and reference tables.
-
-## Sources and Verification Policy
-
-The new notes were researched against publicly accessible primary sources on **September 26, 2026**:
-
-| Resource | Why it is used |
-| --- | --- |
-| [MIT OpenCourseWare 6.004](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/) | Digital systems, processors, timing, and pipelines |
-| [MIT 6.004 tutorial problems and solutions](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/pages/tutorial-problems/) | Public exercises for independent practice |
-| [Cornell CS 3410](https://www.cs.cornell.edu/courses/cs3410/2026sp/) | Public explanations of representation, RISC-V, caches, virtual memory, and concurrency |
-| [RISC-V ISA specifications](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html) and [psABI](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/) | Instruction semantics and calling conventions |
-| [Dive Into Systems](https://diveintosystems.org/book/index.html) | Public textbook explanations and identified worked examples |
-| [Robert G. Plantz's public textbook](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch5.html) and [All About Circuits](https://www.allaboutcircuits.com/textbook/digital/chpt-8/karnaugh-maps-truth-tables-boolean-expressions/) | Boolean logic, counters, K-maps, and sequential-circuit explanations |
-| [AMD UG901](https://docs.amd.com/r/2023.2-English/ug901-vivado-synthesis/Always-Procedures), [Altera design guidance](https://docs.altera.com/r/docs/683323/18.1/intel-quartus-prime-standard-edition-user-guide-design-recommendations/metastability-analysis-in-the-intel-quartus-prime-software), and [TI SCEA094](https://www.ti.com/document-viewer/lit/html/SCEA094) | HDL, synchronization, reset, and switch-debounce implementation concerns |
-| [MIT 6.5900, Fall 2023](https://csg.csail.mit.edu/6.5900F23/lecnotes.html) | Advanced pipelines, prediction, coherence, and consistency |
-| [Berkeley Roofline report](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html) | Compute-versus-memory performance modeling |
-| [Raspberry Pi documentation](https://www.raspberrypi.com/documentation/computers/processors.html) and [Linux DMA documentation](https://docs.kernel.org/core-api/dma-api-howto.html) | Hardware context and device-memory interfaces |
-
-### How to interpret examples
-
-- **Original textbook-style examples** are newly written exercises, not claimed to be questions or official solutions from a commercial textbook.
-- **Public textbook examples** identify their source and section; the notes provide short discussions rather than reproducing chapters or illustrations.
-- The Patterson–Hennessy *Computer Organization and Design RISC-V Edition*, second edition, reading map is based on the [publisher's public table of contents](https://shop.elsevier.com/books/computer-organization-and-design-risc-v-edition/patterson/978-0-12-820331-6), not an asserted review of its paid full text.
-- Teaching assumptions—such as a five-stage pipeline, 4 KiB pages, or a particular cache geometry—are not universal hardware specifications.
-- References provide an audit trail, not a guarantee that every teaching simplification applies to every processor. Check the relevant ISA and processor manual for implementation-specific work.
-
-## Using the Notes
-
-Read the Markdown files directly on GitHub. No installation is required for reading; GitHub renders the tables, equations, diagrams, and expandable answers.
-
-To keep a local copy:
+Additional runnable examples:
 
 ```sh
-git clone --branch Study-Notes https://github.com/Alex-Lin20031006/Master-Prep.git
+# Python 3: standalone models
+python3 ESE_Core/examples/signals/math_dsp.py
+python3 ESE_Core/examples/signals/alias_demo.py
+python3 ESE_Core/examples/signals/feedback_sim.py
+python3 ESE_Core/examples/advanced/expression_parser.py
+python3 ESE_Core/examples/advanced/bounded_queue_model.py
+python3 ESE_Core/examples/advanced/finite_ring_check.py
+# C11: host arithmetic and rolling window
+cc -std=c11 -Wall -Wextra -Werror ESE_Core/examples/signals/moving_mean.c -lm -o /tmp/moving_mean
+/tmp/moving_mean
+cc -std=c11 -Wall -Wextra -Werror ESE_Core/examples/signals/fixed_point.c -o /tmp/fixed_point
+/tmp/fixed_point
+# SystemVerilog: requires Icarus Verilog
+sh ESE_Core/examples/rtl/run_sim.sh
+```
+
+Run `python3 filter_comparison.py` from the [signals lab folder](ESE_Core/examples/signals) to generate its synthetic CSV for plotting.
+
+| File | Purpose | Evidence and limitations |
+| --- | --- | --- |
+| [check_models.py](ESE_Core/examples/check_models.py) | Numerical examples, response-time analysis, saturating-adder reference cases | Previously executed numerical checks; not RTL simulation |
+| [check_practical_models.py](ESE_Core/examples/check_practical_models.py) | RC, ADC, I2C, UART, moving average, energy, response time and pipeline estimates | Previously executed with Python 3.12 |
+| [host_stats_lab.c](ESE_Core/examples/host_stats_lab.c) | Defensive C17 statistics API; normal, empty, null, length and maximum-value checks | Previously passed GCC 14.2 debug/optimized and host sanitizers |
+| [firmware_core.c](ESE_Core/examples/firmware_core.c) | Little-endian decoding, overflow guard, bounded FIFO | Single-threaded teaching model, not a driver or lock-free queue |
+
+The [RTL lab](ESE_Core/examples/rtl) was actually simulated with Icarus Verilog 12.0: 65,536 saturating additions, 8,191 sequence-detector streams, 2,018 FIFO test cycles and 2,008 elastic-stage test cycles passed. An intentionally incorrect saturation result failed as expected. The [signals examples](ESE_Core/examples/signals) passed host C/Python tests and generate reproducible synthetic signal comparisons; the [advanced examples](ESE_Core/examples/advanced) check expression parsing, queue conservation and finite ring state exploration. Embedded code blocks in the workbooks have their own evidence and limitations. None of these results establishes FPGA synthesis, static timing closure, board operation or measured device power.
+
+## Build a credible portfolio
+
+Each project should contain a concise README, explicit requirements, an architecture or data-flow diagram, build instructions, test cases, and actual results. Include reproducibility details such as compiler/tool versions and configuration. Record limitations and future work. Teach yourself to explain every design decision; do not present reference solutions as your independent work.
+
+Start with simulated sensor data -> fixed-size array -> defensive statistics -> modular project -> bounded rolling window. Next, attach a real sensor when you are able to verify the bus and sampling requirements. Add progressively more advanced scheduling, networking, power and wearable signal processing. The [project guide](ESE_Core/Projects.md) provides nine planned project specifications (eight core projects plus an optional wearable capstone); a specification is not evidence an implementation is finished.
+
+## Course mapping
+
+CU Boulder ESE preparation includes ECEN 5613, 5623, 5813/5713, 5823/5773 extension, 5833, 5853 and 5863. The [official program page](https://www.colorado.edu/ecee/academics/graduate-programs/professional-masters/embedded-systems-engineering-and-internet-things) and [ECEN catalog](https://catalog.colorado.edu/courses-a-z/ecen/) are the relevant curricular sources. Earlier review identified an "any five" core-course rule and additional core/elective options; confirm the applicable catalog year and advisor-approved plan. The core list and catalog can differ. Do not infer that all listed classes are individually required or available in a particular semester.
+
+The [graduate curriculum map](ESE_Core/11_Graduate_Curriculum_and_Electives.md) includes routes into advanced operating systems, computer vision, security, compilers, scalable systems, formal verification, and other electives. It is not intended to replace official assignments, exams or graduate-level textbooks.
+
+## Source and verification policy
+
+The notebooks use original teaching examples, transparent assumptions, worked answers, and source references. They are not reproductions of copyrighted textbook chapters or paid question banks. Public textbook examples are identified separately and discussed concisely. A source link does not grant redistribution rights or imply a repository-wide license.
+
+| Resource | Role |
+| --- | --- |
+| [MIT 6.004](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/) and [tutorial problems](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/pages/tutorial-problems/) | Digital logic, processors, timing and independent practice |
+| [MIT 6.087](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/) | Practical C |
+| [Open Data Structures](https://opendatastructures.org/) | Algorithms and data structure analysis |
+| [Cornell CS 3410](https://www.cs.cornell.edu/courses/cs3410/2026sp/), [RV32I](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html), [RISC-V psABI](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/) | Instructions, calling conventions, cache and memory |
+| [Dive Into Systems](https://diveintosystems.org/book/index.html), [Plantz](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch5.html), [All About Circuits](https://www.allaboutcircuits.com/textbook/digital/) | Public textbook examples and logic practice |
+| [MIT 6.5900](https://csg.csail.mit.edu/6.5900F23/lecnotes.html), [Roofline report](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html) | Advanced architecture and performance reasoning |
+| [AMD UG901](https://docs.amd.com/r/2023.2-English/ug901-vivado-synthesis/Always-Procedures), [TI SCEA094](https://www.ti.com/document-viewer/lit/html/SCEA094) | HDL, implementation and practical circuits |
+| [Linux DMA API](https://docs.kernel.org/core-api/dma-api-howto.html) and [Raspberry Pi processors](https://www.raspberrypi.com/documentation/computers/processors.html) | Hardware-specific context |
+| [Patterson–Hennessy publisher table of contents](https://shop.elsevier.com/books/computer-organization-and-design-risc-v-edition/patterson/978-0-12-820331-6) | Reading map only, not a claim of viewing the paid text |
+| [Mermaid syntax](https://mermaid.js.org/syntax/flowchart.html) and [GitHub diagram documentation](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams) | Markdown visualization compatibility |
+
+The original source reviews took place in September and December 2026. Check the latest official version for a specific implementation. Keep modeling assumptions separate from physical measurements. If correcting a note, record the claim, evidence and change. Test any executable example before claiming it passes; if an environment is unavailable, state the limitation.
+
+## Suggested milestones (not completed work)
+
+- [ ] Build and test a sensor statistics program.
+- [ ] Implement and document a fixed-capacity rolling window.
+- [ ] Explain a simple RISC-V instruction sequence and create a simulation workflow.
+- [ ] Extend a cache model to set associativity and replacement policies.
+- [ ] Write a SystemVerilog testbench and run RTL simulation.
+- [ ] Measure timing and energy on actual hardware and document the test setup.
+- [ ] Write a concise project report and explain it in English.
+
+## Working with this edition
+
+Read the Markdown in GitHub or clone the study branch:
+
+```sh
+git clone --branch docs/embedded-learning-expansion-2026-12 https://github.com/Alex-Lin20031006/Master-Prep.git
 cd Master-Prep
 ```
 
-For the optional examples:
-
-| Example | Requirement | Instructions |
-| --- | --- | --- |
-| C bit/byte inspection | C11-compatible compiler | Copy the complete snippet and follow Organization §10.1 |
-| Python cache model | Python 3 | Copy the complete snippet and follow Architecture §10.1 |
-| Python logic checks | Python 3 | Copy the complete snippet in Logic Design §9.3 into `logic_checks.py`, then run `python3 logic_checks.py` |
-| SystemVerilog sequence detector | A SystemVerilog simulator; a target FPGA toolchain for implementation | Logic Design §9.2 provides RTL and expected behavior; a complete testbench and board project are planned |
-| RV32I assembly | A suitable RISC-V assembler and execution environment | The notes give instruction/function examples; a full toolchain tutorial is not yet included |
-
-**Architecture distinction:** Raspberry Pi 3 uses Arm hardware. The RV32I examples are for learning and do not run natively on the Pi or an Apple Silicon Mac.
-
-The small C and Python examples and numerical worked examples were checked during preparation. The RV32I function was traced against its stated assumptions; it was not presented as a board-tested application. No real-device performance measurements are included.
-
-The logic Python checks passed K-map/BCD equivalence, all eight FSM state/input combinations, and all **8,191 bitstreams of lengths 0–12** against an independent substring matcher. These checks validate the mathematical model, not the SystemVerilog source. RTL simulation, synthesis, static timing analysis, and FPGA testing are **planned**.
-
-## Repository Contents
-
-| File | Purpose |
-| --- | --- |
-| `README.md` | Overview, reading order, and source policy |
-| `Data Structures notes.md` | Existing data structures notes |
-| `Logic_Design.md` | CH0–CH9 logic design notes, worked examples, practice answers, and a source map |
-| `Computer_Organization_and_Design.md` | Foundations and implementation mechanisms |
-| `Computer_Architecture.md` | Performance and architectural trade-offs |
-
-This is primarily a notes repository. `ESE_Core/examples/` contains small executable verification examples; other illustrative code is embedded in Markdown. Complete project implementations, an FPGA board project, and measured benchmark datasets are planned.
-
-## Suggested Next Steps
-
-These are study suggestions, not completed work:
-
-- [ ] Add a SystemVerilog testbench and reproducible simulator workflow for the sequence detector.
-- [ ] Implement the proposed debounced mod-6 counter project and document pin assignments, timing constraints, and hardware results.
-- [ ] Review and test the earlier data structures examples.
-- [ ] Work through the new paper-and-pencil exercises before viewing the answers.
-- [ ] Set up a documented RV32I simulation workflow.
-- [ ] Extend the cache model to set associativity and replacement policies.
-- [ ] Add reproducible measurements from actual hardware, including setup details and correctness checks.
-
-## Corrections and Attribution
-
-When correcting a note, identify the section, explain the error, and attach a reliable source or reproducible calculation. Keep architecture-specific assumptions explicit.
-
-Linked resources remain subject to their authors' terms. Linking a textbook or course does not grant permission to redistribute its full contents. This update does not add or imply a repository-wide license.
-
+The original Study-Notes branch remains unchanged by this edition; this English revision is maintained on the independent study branch. The consolidated notes, runnable teaching examples, and planned personal implementations have different maturity levels. Check each file's evidence before relying on a claim.

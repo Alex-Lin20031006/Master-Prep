@@ -1,203 +1,823 @@
-# Embedded Software + Advanced Embedded Linux｜嵌入式軟體整合筆記
+# Embedded Software, Operating Systems, Concurrency and Real-Time Systems
 
-## 入門導讀｜程式、記憶體與作業系統如何合作
+**One coherent workbook from portable firmware to RTOS scheduling and Embedded Linux**
 
-程式不只是算出答案，還必須管理資料生命週期、錯誤與共享資源。先理解小程式，再理解 OS，最後才讀驅動與系統映像。C 語言與 Linux 是本篇例子，不是嵌入式軟體唯一選擇。
+[Study guide](README.md) · [C/C++ and computing foundations](../C_Programming_and_Debugging.md) · [Data structures](../Data%20Structures%20notes.md) · [Peripheral drivers](01_Embedded_System_Design.md) · [Verification](09_Verification_and_Reliability.md)
 
-| 名詞 | 意義 | 常見誤解 |
-| --- | --- | --- |
-| Variable 變數 | 有型別的資料物件 | 名字不一定對應固定實體位址 |
-| Pointer 指標 | 指向物件或函式的值 | 指向的物件可能已失效 |
-| Stack 堆疊 | 常用於函式呼叫與自動變數的空間 | 容量不是無限 |
-| Heap 動態配置區 | 執行時要求與釋放物件的空間 | 不是資料結構的 binary heap |
-| Lifetime 生命週期 | 物件存在且可合法存取的期間 | 離開作用域後不可繼續用區域物件位址 |
-| Undefined behavior 未定義行為 | 語言標準不再保證結果 | 不是單純「隨機值」 |
-| Compile 編譯 | 把原始碼轉為目的碼等形式 | 不一定已可執行 |
-| Link 連結 | 組合目的檔並解析符號參照 | 少函式實作常在此階段失敗 |
-| Process 行程 | 有自己的資源與位址空間的執行實例 | 程式檔案本身不是行程 |
-| Thread 執行緒 | 行程內的一條執行路徑 | 同行程執行緒共享許多資料 |
-| Kernel 核心 | OS 中管理受保護資源的核心部分 | 與應用程式權限不同 |
-| System call 系統呼叫 | 應用向 kernel 請求服務的介面 | 普通函式呼叫不一定進入 kernel |
+This notebook combines introductory and advanced embedded software, real-time systems, operating systems and concurrent programming. It maps to ECEN 5813, 5623, and 5713 preparation and related OS/concurrency electives, without claiming to reproduce an official syllabus. If arrays, functions or pointers are unfamiliar, finish the C workbook first. Start with host-side models, then move to native Linux exercises, a specific RTOS, and target hardware.
 
-### 逐步例子：為何 counter++ 可能遺失更新？
+## Contents
 
-假設 counter=0。A 讀到 0，B 也讀到 0；A 算出 1 並寫回，B 也算出 1 並寫回，最後只有 1。這是抽象交錯說明。C/C++ 中對一般物件未同步地並行讀寫會造成 data race，屬未定義行為；不能把上述唯一結果當成標準保證。正確做法依需求使用 mutex 或 atomic 操作。
-
-> [!WARNING]
-> `volatile` 不等於 atomic，也不是 mutex。它不能把「讀、加一、寫回」自動變成不可分割的跨執行緒操作。
-
-```mermaid
-flowchart TD
- A[應用程式] --> B[函式庫與系統呼叫]
- B --> C[Kernel]
- C --> D[排程與記憶體管理]
- C --> E[檔案系統與驅動]
- E --> F[硬體裝置]
-```
-
-### Linux 開機時的四個角色
-
-Bootloader 做早期準備並載入 kernel；kernel 初始化核心服務；root filesystem 提供程式、設定與檔案；init 啟動使用者空間服務。它們不是四種 CPU。**Cross compilation 交叉編譯**是在一種環境產生另一個目標環境的程式；必須配對目標 ISA、ABI 與函式庫。
-
-**暖身與答案：** 函式回傳區域陣列的指標，回傳後仍能安全使用嗎？不能依賴，物件生命週期已結束。實際應用如網路封包 buffer 必須清楚指定誰配置、誰擁有、誰釋放。
-
-> [!NOTE]
-> 本篇按領域概念組織，從基礎走向進階；課程代碼不代表先備要求。原有來源與例題保留供第二輪深入閱讀。
-
-[學習總覽](README.md) · [共通基礎](../Foundations.md)
-
-## 目錄
-
-1. [C 的資料與生命週期](#s1)　2. [模組與測試](#s2)　3. [Build 與除錯](#s3)　4. [Linux 系統程式](#s4)　5. [Embedded Linux](#s5)　6. [更新、安全與練習](#s6)
+- [1. Portable firmware and data contracts](#s1)
+- [2. Modular architecture and build workflow](#s2)
+- [3. Operating system foundations: processes, threads, memory](#os-foundations)
+- [4. Concurrency and synchronization](#s4)
+- [5. Real-time requirements and timing model](#timing-model)
+- [6. Scheduling policies and schedulability](#scheduling-analysis)
+- [7. Fixed-priority response-time analysis](#response-time-analysis)
+- [8. RTOS tasks, interrupts and queue ownership](#rtos-workflow)
+- [9. POSIX and Linux I/O](#linux-io)
+- [10. Embedded Linux build and boot chain](#s5)
+- [11. Linux drivers and kernel constraints](#linux-drivers)
+- [12. Update, reliability and measurement](#s6)
+- [13. Laboratory sequence and worked answers](#labs)
+- [14. Open courses and primary references](#sources)
 
 <a id="s1"></a>
 
-## 1. 寫 C 前先描述資料契約
+## 1. Portable firmware and data contracts
 
-> [!NOTE]
-> **讀這一節前：** Contract（契約）先寫輸入允許範圍、輸出承諾與失敗方式；buffer 是暫存資料的區域。Bounds 是可存取範圍；ownership 指誰負責管理生命週期；endianness 指多 byte 數字在記憶體中的 byte 順序。
+Every function should have a contract. Specify allowed input values, buffer length, ownership, lifetime, units, return status, output validity on failure, and concurrency restrictions.
 
-函式契約包含可接受輸入、長度、所有權、生命週期、回傳值與錯誤。`uint8_t *data` 只表明指標型別，不表明有多少可讀 bytes；需另傳長度。函式回傳 local array 的位址，在函式結束後已失去有效生命週期。
-
-| 情境 | 風險 | 設計方式 |
+| Concept | Plain meaning | Common error |
 | --- | --- | --- |
-| 有號運算溢位 | C 中通常是 undefined behavior | 運算前檢查或使用足夠寬型別 |
-| 無號減法 | 模數回繞，可能意外變很大 | 先檢查範圍，必要時明示模數假設 |
-| Network packet cast 成 struct | Alignment、padding、endianness | 逐 byte decode，檢查長度 |
-| Heap 配置 | 失敗、碎片、生命週期複雜 | 有界buffer、清楚ownership |
-| `volatile` 共享資料 | 仍可能data race | C atomics或適合平台的鎖 |
+| Variable | Object or name associated with typed storage | Expect its address to be a fixed physical address |
+| Pointer | Value referring to an object/function | Dereference after the object's lifetime ends |
+| Stack | Typical call frames and automatic-data storage | Assume unlimited capacity |
+| Heap | Dynamically allocated storage | Confuse with a heap priority queue |
+| Lifetime | Interval during which an object exists | Return and read a pointer to an expired local array |
+| Undefined behavior | C imposes no requirements on the execution | Assume it merely produces a random value |
+| Ownership | Responsibility for the object's resource and lifetime | Double free or use after free |
+| Buffer length | Number of valid elements or bytes | Infer length from a pointer |
+| Endianness | Ordering of bytes in a multi-byte representation | Cast received bytes directly to a host struct |
 
-**例 S1：little-endian decode。** Bytes `{0x34,0x12}` 表示0x1234=4660。使用 `(uint16_t)p[0] | ((uint16_t)p[1] << 8)`，先確認至少2 bytes；不假設host的byte order。
+A raw uint8_t pointer cannot describe how much readable storage exists. A caller must supply length, and the API must reject invalid length before access. A network byte stream is not necessarily aligned for a native C structure, and padding/endianness vary. Parse each field with the documented representation.
 
-### 1.1 Ring buffer 的不變量
+**Worked S1:** Little-endian bytes 0x34 and 0x12 represent value 0x1234 = 4660. A shift-and-OR approach works without assuming host endianness, after checking that at least two bytes are valid. See [firmware_core.c](examples/firmware_core.c) for executable decode and overflow checks.
 
-Head是下次寫位置、tail是下次讀位置。選擇「保留一格」方案：head==tail表示empty，`(head+1)%N==tail`表示full，有效容量N−1。另一方案以count區分full/empty；不要混合兩個定義。
+**Worked S4:** Summing 1000 unsigned 12-bit values can reach 1000×4095=4,095,000. This fits uint32_t but not uint16_t. Compute the maximum possible total and intermediate operations before selecting the representation. Dividing each sample as an integer before summing may introduce needless truncation; sum first in a sufficiently wide accumulator where the contract permits.
 
-**例 S2：容量。** N=8、head=6、tail=2，count=(6−2+8)%8=4；再push三筆後full，第四筆須依策略拒絕。多執行緒下head/tail更新還需memory ordering，本文單執行緒練習不能直接當lock-free實作。
+### Bounded FIFO and rolling window
+
+A FIFO stores pending events. A rolling window retains recent observations for statistics. Their policies when full need not be the same. A one-slot-reserved FIFO defines:
+
+- head = next write index, tail = next read index.
+- Empty when head == tail.
+- Full when (head+1)%N == tail.
+- Usable capacity N-1 for physical array size N.
+
+**Worked S2:** N=8, head=6, tail=2. Count=(6-2+8)%8=4. Three further pushes reach full (7 valid entries); a fourth must reject or follow an explicitly defined policy. A count-based overwrite buffer may use all N slots and evict the oldest, but that is a different contract.
+
+This calculation applies to a single-threaded model. A concurrent queue must establish which entity owns each index/slot, how writes become visible to the consumer, and how the queue lifetime and synchronization operate. See the [data structures workbook](../Data%20Structures%20notes.md) for trace exercises and the concurrency section below.
 
 <a id="s2"></a>
 
-## 2. 把平台相依部分放到邊界
+## 2. Modular architecture and build workflow
+
+Keep genuinely platform-dependent operations at replaceable boundaries. A portable core should process validated samples and explicit time/status inputs without assuming a GPIO memory map, Linux device file, or RTOS scheduler. The hardware adapter accesses a documented peripheral; a host fake adapter provides predictable test values and failures.
+
+```mermaid
+flowchart LR
+  A["Synthetic test vectors"] --> B["Acquisition interface"]
+  C["Real sensor adapter"] --> B
+  B --> D["Portable C core"]
+  D --> E["Events and result"]
+  E --> F["Logging adapter"]
+  E --> G["Output adapter"]
+  classDef coreStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class D,E coreStage;
+```
+
+**Worked S3:** A decode API should distinguish SHORT_PACKET, BAD_VERSION, OUT_OF_RANGE and valid result. Returning zero both for a valid 0°C measurement and a read failure makes it impossible for callers to act reliably. Return status and output separately; preserve output on failure if that is the declared contract. Record errors in a bounded and useful way without logging sensitive data.
+
+### Build and link
+
+```mermaid
+flowchart LR
+  A["Source plus headers"] --> B["Preprocessor"]
+  B --> C["Compiler"]
+  C --> D["Assembler"]
+  D --> E["Object files"]
+  E --> F["Linker and libraries"]
+  F --> G["Target image or executable"]
+```
+
+Header files declare interfaces and types. Source files define functions and objects. The linker resolves symbols, arranges sections and produces an output in the target's format. Cross compilation additionally requires a matching target ISA, ABI, library/sysroot and appropriate linker configuration.
+
+Build portable host examples using the repository root:
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -g -O0 ESE_Core/examples/firmware_core.c -o /tmp/firmware_core
+/tmp/firmware_core
+cc -std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG ESE_Core/examples/firmware_core.c -o /tmp/firmware_core_release
+/tmp/firmware_core_release
+```
+
+The reference was repaired to keep necessary checks active when NDEBUG is defined. Both builds and a deliberate failure path were host-tested during the English revision. Where tools support it, add AddressSanitizer/UndefinedBehaviorSanitizer to tests; they only detect supported errors on executed paths. Host runtime results do not prove target behavior. Check compiler and debugger versions, test exit status and target configuration.
+
+Debugging approach: reproduce the shortest failing input, state the contract, observe the first incorrect state (not just the final crash), repair the demonstrated cause, add a regression test, and re-run at multiple build configurations.
+
+<a id="os-foundations"></a>
+
+## 3. Operating system foundations: processes, threads and memory
+
+An operating system manages shared resources such as CPU, memory, devices and persistence. The kernel protects and coordinates access. A system call requests a kernel service; not every library function makes a system call.
 
 ```mermaid
 flowchart TD
-  T[測試向量] --> C[純 C 核心]
-  H[Hardware adapter] --> C
-  C --> O[狀態與事件]
-  O --> L[Log adapter]
-  O --> A[Actuator adapter]
+  A["Applications in user mode"] --> B["Libraries and system-call interfaces"]
+  B --> C["Kernel"]
+  C --> D["Scheduler and virtual memory"]
+  C --> E["VFS and device drivers"]
+  E --> F["Hardware or virtual device"]
+  classDef userStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef kernelStage fill:#F1F5F9,stroke:#475569,color:#152535;
+  class A,B userStage;
+  class C,D,E kernelStage;
 ```
 
-核心接收已定義的sample與timestamp，輸出事件；sensor adapter處理I²C，log adapter寫檔。這種拆分讓Mac先測核心，再換真實週邊。不是每個函式都需抽象一層；只有真正要替換或隔離的界面才增加介面。
+| Entity | Meaning |
+| --- | --- |
+| Program | Executable code and associated data on storage |
+| Process | Running program instance with an address-space/resource context |
+| Thread | Execution path within a process, with its own register/stack state |
+| Kernel | Privileged OS component |
+| Virtual address | Address as seen by an executing program |
+| Physical address | Location in the physical memory system |
+| Context switch | Saving one execution context and restoring another |
+| System call | Controlled entry into OS service |
 
-**例 S3：錯誤處理。** Decode介面應區分SHORT_PACKET、BAD_VERSION、OUT_OF_RANGE。回傳0同時代表「0°C」與「讀取失敗」會使caller無法正確判斷。傳遞result與status，並保留錯誤count。
+Threads in a process share much of its address space and resources but hold distinct execution state, stacks and scheduling attributes. Shared data exchange can be efficient, yet incorrect unsynchronized access can corrupt invariants. Separate processes usually provide stronger isolation; shared memory or communication channels can connect them where necessary.
 
-測試由小到大：unit tests確認轉換與邊界；integration tests確認模組協定；system tests確認完整情境。Coverage指出哪些程式經過，不表示預期結果正確。Sanitizer可發現某些記憶體錯誤，但不能替代需求測試。[S1]
+### Process lifecycle
 
-<a id="s3"></a>
-
-## 3. 編譯、連結與除錯
-
-Preprocess→compile→assemble→link。Header提供宣告；source提供定義；linker解決symbols並安排sections。Cross build還需符合target的compiler、sysroot與libraries。`sizeof(int)`、pointer寬度等不能以Mac結果代替MCU。
-
-**例 S4：精度與溢位。** 1000筆12-bit unsigned ADC相加，最大4,095,000，小於2³²，`uint32_t`可容納；`uint16_t`不行。先累加再除1000可避免每筆先整數除法造成的過度截斷。
-
-本目錄附完整可編譯的 `examples/firmware_core.c`：測little-endian decode、overflow guard與ring buffer。
-
-```sh
-cc -std=c11 -Wall -Wextra -Werror -O0 -g ESE_Core/examples/firmware_core.c -o /tmp/firmware_core
-/tmp/firmware_core
+```mermaid
+stateDiagram-v2
+  [*] --> Ready
+  Ready --> Running: scheduler dispatch
+  Running --> Ready: preemption
+  Running --> Waiting: blocking operation
+  Waiting --> Ready: event becomes available
+  Running --> Finished: exit
+  Finished --> [*]
 ```
 
-若編譯器支援，可另用 `-fsanitize=address,undefined -fno-omit-frame-pointer`。本次在工作環境編譯與執行，未在你的M2實機執行。Mac可用Apple command-line development tools提供的compiler；安裝屬後續project setup。
+The simplified model distinguishes ready (can run but waiting for CPU) from waiting (cannot proceed until a resource/event). A Linux task's actual state flags and transitions are more detailed. A process consuming little CPU can still fail a latency requirement due to blocking, queue wait or scheduling interference.
 
-除錯順序：重現最小輸入→確認contract→加assertion／breakpoint→找首次出錯位置→回歸測試。不要只在最終crash位置加null check掩蓋上游錯誤。
+### Virtual memory and translation
+
+Address spaces can isolate applications and allow flexible mapping between a virtual address and physical memory. The MMU and page tables implement translation and permissions on architectures that support them. A TLB caches address translations. A cache stores recently used data/instructions, not necessarily the translation itself. A page fault is a control transfer when a memory reference requires OS handling; it is not always an invalid access or a disk operation.
+
+Suppose a teaching system uses 4 KiB pages. For virtual address 0x12345, the page offset is 0x345 (lower 12 bits) and virtual page number 0x12. If mapped to physical page number 0xAB, physical address is 0xAB345. Permission and mapping checks still apply. Actual page sizes, layout, translation depth and permissions are target-specific.
+
+MCUs may lack an MMU yet offer an MPU that enforces region permissions; an MPU is not a full virtual-memory mechanism. Bare-metal and small RTOS systems may share an address space with limited protection. Do not assume all OS processes, RTOS tasks and bare-metal execution have identical isolation or overhead.
+
+### Memory and persistence
+
+Files and device interfaces expose resource semantics through OS APIs. A successful file write may only update a cache; durability across power loss depends on synchronization/API and underlying filesystem/storage behavior. An application requiring reliable persistent configuration needs specified write, commit, and restart behavior. Storage media can have wear, erase-block, ordering and capacity limitations.
 
 <a id="s4"></a>
 
-## 4. Linux processes、threads 與 I/O
+## 4. Concurrency and synchronization
 
-> [!NOTE]
-> **讀這一節前：** File descriptor 是行程用來識別已開啟 I/O 資源的整數。Blocking I/O 可能等待；nonblocking I/O 可先回報目前無法完成。Socket 是通訊端點；TCP 是位元組流，read 一次不保證正好得到一個完整應用訊息。
+Concurrency means multiple activities can make progress in overlapping time; parallelism means simultaneous execution on different execution resources. A single CPU can run concurrent tasks via time-sharing. A race occurs when behavior depends on uncontrolled ordering; a C language data race involves conflicting accesses in different threads without the required synchronization and is undefined behavior when applicable.
 
-Process有自己的虛擬位址空間；同process的threads共享大部分記憶體，各自有執行狀態與stack。共享讓資料交換方便，也需要同步。[S2]
+### Abstract lost-update example S6
 
-| 機制 | 適合 | 邊界 |
+Starting counter=10:
+
+| Step | Thread A | Thread B | Shared value |
+| --- | --- | --- | ---: |
+| 1 | Read 10 | - | 10 |
+| 2 | - | Read 10 | 10 |
+| 3 | Compute 11 | - | 10 |
+| 4 | - | Compute 11 | 10 |
+| 5 | Write 11 | - | 11 |
+| 6 | - | Write 11 | 11 |
+
+This abstract interleaving explains the possible lost update. A real C/C++ program with unsynchronized access to an ordinary object has undefined behavior; the table is not a guaranteed outcome. volatile does not turn a compound read-modify-write into an atomic operation or provide mutual exclusion.
+
+| Primitive | Purpose | Important boundary |
 | --- | --- | --- |
-| Pipe | 單機byte stream | 沒有應用訊息邊界 |
-| Socket | 網路／單機IPC | TCP一次send不等於一次recv |
-| Shared memory | 大量共享資料 | 同步、ownership由應用處理 |
-| Mutex + condition variable | 協作與等待條件 | 等待要在predicate迴圈中檢查 |
+| Mutex | Protect a shared invariant; generally owner-based | May block; not an ISR mutex |
+| Semaphore | Count available resources or signal events | Ownership and priority inheritance differ from a mutex |
+| Condition variable | Wait for a predicate while coordinating a mutex | Recheck the predicate in a loop |
+| Queue | Transfer messages/ownership between execution contexts | Capacity and overflow policy required |
+| Atomic variable | Operations with language-defined atomicity and ordering | Several atomics do not automatically form a transaction |
+| Critical section | Exclude relevant local access during a bounded region | Scope and interrupt/multicore semantics are platform-specific |
+| Spinlock | Wait by repeatedly checking rather than sleeping | Never hold around arbitrary blocking work |
+| Barrier | Coordinate memory ordering or task phases, depending on kind | Memory barrier is not the same as task rendezvous |
 
-**例 S5：TCP framing。** 發送兩個10-byte records，receiver可能讀到4、9、7 bytes。先累積，解析固定header與length，再等完整payload。不能假設`recv(20)`必回20，也不能把半包當錯誤封包。
+### Example: C11 atomics and a mutex
 
-`read`／`write`可能短讀短寫；read回0對一般stream代表EOF；負值需要檢查errno，`EINTR`可按操作語義重試。Socket nonblocking還要處理`EAGAIN`／`EWOULDBLOCK`。錯誤重試必須有timeout與終止條件。
+This host example creates two POSIX threads. Each performs 1000 increments on an atomic counter and updates a separate data pair under a mutex. It checks both results without executing unsynchronized conflicting accesses.
 
-**公開教材原例導讀。** OSTEP的Concurrency introduction用共享counter說明非原子read-modify-write。不要只記得「加鎖」：先列出可能的交錯，再指出需要保護的不變量。本文的S6是另設的數字。[S2]
+```c
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 
-**例 S6：lost update。** Counter=10；A與B都讀到10，各算11，各寫11，兩次increment後實際11而非12。若每次完整更新持同一mutex，結果才依序變11、12。
+static atomic_uint atomic_counter = 0u;
+static unsigned paired_count;
+static unsigned paired_sum;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
-### 4.1 Linux-specific與macOS POSIX的差別
+static void require_ok(int status) {
+    if (status != 0) {
+        fprintf(stderr, "pthread error: %d\n", status);
+        abort();
+    }
+}
 
-Mac可學多數C、檔案與socket概念，但`epoll`、Linux kernel modules、`/proc`等不是macOS功能。這些練習用Linux VM；不要在Mac host照貼kernel命令。Thread排程優先權提高不等於hard real-time保證。
+static void *worker(void *unused) {
+    (void)unused;
+    for (unsigned i = 0; i < 1000u; ++i) {
+        atomic_fetch_add_explicit(&atomic_counter, 1u,
+                                  memory_order_relaxed);
+        require_ok(pthread_mutex_lock(&lock));
+        ++paired_count;
+        paired_sum += 2u;
+        require_ok(pthread_mutex_unlock(&lock));
+    }
+    return NULL;
+}
+
+int main(void) {
+    pthread_t a, b;
+    require_ok(pthread_create(&a, NULL, worker, NULL));
+    require_ok(pthread_create(&b, NULL, worker, NULL));
+    require_ok(pthread_join(a, NULL));
+    require_ok(pthread_join(b, NULL));
+    bool ok = atomic_load_explicit(&atomic_counter,
+                                   memory_order_relaxed) == 2000u &&
+              paired_count == 2000u && paired_sum == 4000u;
+    require_ok(pthread_mutex_destroy(&lock));
+    if (!ok) {
+        fputs("FAIL: concurrent counter invariant\n", stderr);
+        return 1;
+    }
+    puts("PASS: concurrent counter invariant");
+    return 0;
+}
+```
+
+Compile as a separate concurrency_lab.c using cc -std=c11 -Wall -Wextra -Wpedantic -Werror -pthread concurrency_lab.c -o concurrency_lab. The relaxed atomic counter does not publish other data; it only needs atomic increments and is observed after joining threads. An atomic load/store pair composing a larger update is not automatically one atomic update. The mutex guards the logical pair count and sum; do not read that mutable pair unsynchronized while workers execute.
+
+### Memory ordering and ownership
+
+C atomics can provide several ordering options. Sequential consistency provides a stronger common ordering model; relaxed atomic operations provide atomicity for the object without generally establishing synchronization of other data; release/acquire can establish publication relationships when the applicable atomic reads and writes satisfy language conditions.
+
+Example concept: a producer prepares a buffer, then publishes readiness using an appropriate synchronization mechanism; the consumer observes readiness using the matching mechanism before reading. This requires a correct ownership/lifetime plan and no concurrent modification while the consumer reads. Do not sprinkle memory_order_relaxed or volatile on a queue and label it lock-free. DMA and device ordering also require architecture-specific mechanisms beyond a generic C thread model.
+
+### Condition variables and a bounded queue
+
+A condition variable allows a thread to wait for a predicate, for example "queue count > 0." The predicate is protected by a mutex. Wait in a loop because wakeups, timeouts or another consumer can change the state before this thread regains the lock.
+
+```text
+Conceptual consumer:
+
+lock(queue_mutex)
+while queue is empty AND not closed:
+    wait(condition, queue_mutex)
+    # wait releases lock during sleep and reacquires it before returning
+if queue is empty AND closed:
+    unlock(queue_mutex)
+    return closed_status
+item = dequeue()
+unlock(queue_mutex)
+process(item)
+```
+
+All state changes determining the predicate must follow the synchronization contract. A separate notification without the protected predicate can introduce lost wakeups in incorrectly designed code. For a bounded producer/consumer queue, define full behavior, shutdown, wait bounds, cancellation and ownership of pending items.
+
+### Deadlock, starvation and priority inversion are distinct
+
+**Worked R6 / X3:** A holds bus_lock and waits for log_lock. B holds log_lock and waits for bus_lock. Neither proceeds. A shared total order of locks (everyone takes bus before log) removes this particular cycle; analyze other locks and error paths too.
+
+```mermaid
+flowchart LR
+  A["Task A holds bus lock"] -->|Waits for log lock| B["Task B holds log lock"]
+  B -->|Waits for bus lock| A
+  classDef blockedStage fill:#FEE2E2,stroke:#B91C1C,color:#611A1A;
+  class A,B blockedStage;
+```
+
+Deadlock is a set of agents unable to progress because each depends on the others. Starvation is indefinite delay of an agent despite other progress. Livelock is activity without useful progress. Reducing lock duration and enforcing a consistent order address different aspects; simply increasing priority is not a cure for circular wait. A timeout can limit waiting but creates its own recovery/consistency contract.
+
+Priority inversion: high-priority task H needs a lock currently owned by low-priority L. While L is ready, medium-priority M preempts it, indirectly delaying H. Priority inheritance can boost L's effective priority while H waits, reducing some interference. It does not eliminate the original critical-section blocking or prevent deadlock. Check the actual RTOS implementation, especially multiple locks and nesting. Priority ceiling protocols and scheduling analysis have their own assumptions.
+
+A useful pattern is to copy the necessary shared snapshot under a lock, release the lock, then perform blocking logging/I/O outside it, provided the snapshot guarantees the needed consistency. Never remove required synchronization just to make a benchmark faster.
+
+<a id="timing-model"></a>
+
+## 5. Real-time requirements and timing model
+
+Real-time correctness includes deadlines. It does not mean high average performance or a particular CPU model.
+
+| Requirement class | Meaning |
+| --- | --- |
+| Hard real-time | Missing a specified deadline is unacceptable under defined requirements |
+| Firm real-time | An expired result has no value; a specification may tolerate some misses |
+| Soft real-time | Lateness reduces quality of service |
+
+The classification depends on the application requirements. A batch visualization and a periodic feedback computation can have different timing expectations even with the same processor.
+
+| Symbol | Meaning | Units |
+| --- | --- | --- |
+| C | Upper bound on job execution time (WCET) excluding CPU waiting | ms, µs |
+| T | Period or minimum inter-arrival time for a sporadic model | ms |
+| D | Relative deadline | ms |
+| r | Release time when job becomes eligible | absolute time |
+| R | Completion time minus release | ms |
+| J | Release jitter bound | ms |
+| B | Bound on lower-priority blocking under specified protocol | ms |
+| U | CPU utilization sum of C/T | dimensionless |
+
+A task defines recurring work; a job is one occurrence. Release timing, scheduler decisions, resource blocking and preemption affect response time. WCET is an upper-bound argument, not simply the greatest observed runtime in a finite test.
+
+**Introductory trace:** A releases at t=0 with required CPU time 2 ms. B, higher priority, releases at t=1 and needs 3 ms.
+
+| Interval | Running task | A's accumulated execution |
+| --- | --- | --- |
+| 0–1 | A | 1 ms |
+| 1–4 | B | 1 ms |
+| 4–5 | A | 2 ms |
+
+A completes at 5 ms, so C=2 and R=5 under this scenario. If D=4, A misses even though its CPU demand is only 2. A task with C=1 every 5 ms utilizes 20% of the CPU under the ideal model, not a guarantee of response=1 ms on every job.
+
+**Worked R1:** At release r=10, relative deadline D=8, absolute deadline 18 ms. Completion at 17 ms means R=7 and 1 ms slack. If actual execution used 2 ms, the other 5 ms consist of waiting/preemption/blocking under the stated measurement definition.
+
+Hardware can vary execution time through instruction/memory behavior, interrupt latency, locks, bus contention, clock changes, cache, and input-dependent paths. Distinguish a model upper bound from an observed percentile or maximum.
+
+<a id="scheduling-analysis"></a>
+
+## 6. Scheduling policies, utilization, and deadline feasibility
+
+A simple teaching model: one processor, independent periodic jobs, full preemption, deadlines equal periods, known worst-case C, no blocking, no release jitter, and no scheduling overhead. Add practical costs and resource interactions explicitly before applying conclusions to a target.
+
+### Rate Monotonic (RM) and Earliest Deadline First (EDF)
+
+RM assigns a fixed priority according to task period: shorter period gets higher priority. EDF dynamically selects the ready job with the earliest absolute deadline. Pick a deterministic tie policy. Relative deadline alone does not tell EDF which job to run because releases may differ.
+
+| Feature | RM | EDF |
+| --- | --- | --- |
+| Priority | Static by task period | Dynamic by job's absolute deadline |
+| Decision | Highest-priority ready task | Earliest absolute deadline among ready jobs |
+| Basic sufficient or exact condition | Liu–Layland sufficient bound for ideal implicit deadlines | U <= 1 is exact feasibility condition in the ideal implicit-deadline model |
+| Overload | Lower-priority work can miss | Miss behavior depends on workload/policy |
+
+For n tasks in the stated RM model, the sufficient bound is
+
+$$
+U=\sum_i C_i/T_i \le n(2^{1/n}-1).
+$$
+
+Exceeding this sufficient bound does not prove unschedulability. Exact response-time analysis can accept task sets with higher utilization. For EDF, U<=1 is not in general sufficient if D<T, blocking, overhead or other model assumptions change. The original Liu and Layland paper develops these results under explicit assumptions; read the assumptions before using its theorems.
+
+**Worked R2:** (C,T)=(1,4),(1,5),(2,10) ms. U=0.25+0.20+0.20=0.65. The n=3 RM bound ≈0.77976; this set passes the sufficient condition under the model. Add target costs later.
+
+**Worked R3:** Tasks A=(1,2), B=(2,4) have U=1 > n=2 bound≈0.82843, but harmonic periods permit every four milliseconds to run A at 0–1, B at 1–2, A at 2–3, B at 3–4. Both finish by deadlines. RM bound is sufficient, not necessary.
+
+### EDF absolute-deadline trace
+
+A job with relative D=10, released at t=0, has absolute deadline 10. A second job with relative D=6, released at t=6, has absolute deadline 12. If both are ready at t=6, EDF selects the first job despite its larger relative deadline. The absolute deadline is what matters.
+
+### Constrained deadlines and demand
+
+For independent sporadic tasks with constrained deadlines on a fully preemptive uniprocessor using EDF and no other interference, processor-demand analysis counts jobs that must have completed within an interval length t. A standard demand-bound expression is
+
+$$
+dbf_i(t)=\max\left(0,\left\lfloor\frac{t-D_i}{T_i}\right\rfloor+1\right) C_i.
+$$
+
+The demand-bound criterion checks total demand against available interval time over an appropriate set of test points. Do not check an arbitrarily short horizon and claim a universal proof. T=10, C=3, D=2 is impossible even though U=0.3: a release must execute 3 ms within a 2 ms deadline, which the processor cannot supply. The implicit-deadline utilization test cannot be used unchanged.
+
+<a id="response-time-analysis"></a>
+
+## 7. Fixed-priority response-time analysis
+
+For a preemptive uniprocessor, independent periodic/sporadic tasks, constrained deadlines D<=T, no release jitter, and a specified admissible lower-priority blocking bound, analyze each task under higher-priority interference.
+
+$$
+R_i^{(k+1)}=C_i+B_i+\sum_{j\in hp(i)}\left\lceil R_i^{(k)}/T_j\right\rceil C_j.
+$$
+
+Begin R=C+B. Iterate to a fixed point. If the iteration exceeds D, the test cannot establish meeting the deadline; under its exact modeled conditions it identifies unschedulability, and more conservative blocking/WCET inputs may overapproximate actual behavior. Derive B from the resource-sharing protocol, not from an arbitrary zero assumption.
+
+**Worked R4:** Lowest-priority task of R2, C=2, no blocking, higher-priority C=1,T=4 and C=1,T=5.
+
+| Step | Calculation | R (ms) |
+| --- | --- | ---: |
+| 0 | 2 | 2 |
+| 1 | 2+ceil(2/4)+ceil(2/5) | 4 |
+| 2 | 2+ceil(4/4)+ceil(4/5) | 4 |
+
+R=4 <= D=10. Other tasks yield responses 1 and 2 ms. A higher-priority release exactly at completion need not add another execution interval to that job, hence ceiling behavior under the model.
+
+**Worked R5:** High-priority C=1, D=3 and lower-priority blocking bound B=3. C+B=4>D before considering higher-priority interference. The timing guarantee fails even if average CPU utilization is low. If the blocking upper bound is conservative, a tighter valid bound may help; do not simply discard it.
+
+**Worked R8:** Higher-priority task (C,T)=(1,5), lower task C=2, B=1, D=10 (assume compatible T). Start R=3, then 3+ceil(3/5)×1=4, then 4. If C+B=5 and D=4, it immediately fails this analysis.
+
+### Executable arithmetic model
+
+```python
+def response(c, deadline, blocking, higher):
+    if min(c, deadline) <= 0 or blocking < 0:
+        raise ValueError("invalid task")
+    if any(hc <= 0 or ht <= 0 for hc, ht in higher):
+        raise ValueError("invalid higher-priority task")
+    r = c + blocking
+    while r <= deadline:
+        nxt = c + blocking + sum(((r + ht - 1) // ht) * hc
+                                  for hc, ht in higher)
+        if nxt == r:
+            return r
+        r = nxt
+    return None
+
+tests = [
+    (response(2, 10, 0, [(1, 4), (1, 5)]), 4),
+    (response(1, 3, 3, []), None),
+    (response(2, 10, 1, [(1, 5)]), 4),
+    (response(2, 10, 0, [(1, 5)]), 3)
+]
+for actual, expected in tests:
+    if actual != expected:
+        raise RuntimeError((actual, expected))
+print("PASS: response-time arithmetic")
+```
+
+The helper assumes positive integral time units and the stated analysis model. It is not a real scheduler, a multicore analysis, or a test of measured execution-time bounds. Compare [check_models.py](examples/check_models.py) and [check_practical_models.py](examples/check_practical_models.py).
+
+### Discrete integer-tick simulation
+
+The following reference demonstrates periodic task releases, preemption and deadline decisions in a finite horizon. Full system schedulability requires mathematical analysis under the model or appropriately scoped exhaustive evidence, not merely the finite examples.
+
+```python
+def simulate(tasks, horizon, policy):
+    # tasks: (name, execution_ticks, period_ticks, relative_deadline_ticks)
+    if policy not in ("RM", "EDF") or horizon <= 0:
+        raise ValueError("bad configuration")
+    if any(min(c, t, d) <= 0 for _, c, t, d in tasks):
+        raise ValueError("bad task")
+    ready = []
+    trace = []
+    misses = []
+    for now in range(horizon + 1):
+        for job in ready[:]:
+            if job["deadline"] <= now:
+                misses.append((job["name"], job["release"]))
+                ready.remove(job)
+        if now == horizon:
+            break
+        for name, c, t, d in tasks:
+            if now % t == 0:
+                ready.append({"name": name, "remaining": c, "period": t,
+                              "deadline": now + d, "release": now})
+
+        if not ready:
+            trace.append("-")
+            continue
+        def priority(job):
+            key = job["period"] if policy == "RM" else job["deadline"]
+            return (key, job["release"], job["name"])
+        job = min(ready, key=priority)
+        trace.append(job["name"])
+        job["remaining"] -= 1
+        if job["remaining"] == 0:
+            ready.remove(job)
+    return trace, misses
+
+harmonic = [("A", 1, 2, 2), ("B", 2, 4, 4)]
+for policy in ("RM", "EDF"):
+    trace, misses = simulate(harmonic, 4, policy)
+    expected_trace = (["A", "B", "A", "B"] if policy == "RM"
+                      else ["A", "B", "B", "A"])
+    if trace != expected_trace or misses:
+        raise RuntimeError((policy, trace, misses))
+_, misses = simulate([("X", 3, 10, 2)], 4, "EDF")
+if misses != [("X", 0)]:
+    raise RuntimeError(misses)
+print("PASS: finite-horizon harmonic and deadline-miss traces")
+```
+
+At tick 2 of the harmonic trace, EDF sees two jobs with equal absolute deadline 4 and chooses the earlier-released B, while RM chooses A. Both traces are feasible. This simulator models zero overhead, integral ticks, periodic simultaneous start, and **drops** ready unfinished jobs when their deadline is reached. A different miss policy or arbitrary releases can produce different traces. Add trace records, exercise equal-deadline ties, compare against hand schedules, and state the precise horizon. Never infer real CPU latency from the simulation.
+
+<a id="rtos-workflow"></a>
+
+## 8. RTOS tasks, periodic release, ISR and worker design
+
+A small RTOS generally supplies task scheduling, synchronization, timers and inter-task communication. Exact behavior depends on port, kernel version, configuration and priority/time slicing settings. Some RTOSs use a shared address space, optional memory protection and static or dynamic task allocation. RTOS use does not automatically establish deadline guarantees.
+
+A task may be ready, running, blocked on an event, delayed until a time, or suspended according to the kernel. Static task/queue allocation can bound memory at creation time; dynamic allocation can fail or fragment depending on allocator. Stack depth units differ among APIs. Check high-watermark interpretation and interrupt stack behavior on the chosen port.
+
+```mermaid
+sequenceDiagram
+  participant T as Timer or peripheral
+  participant I as ISR
+  participant Q as Bounded queue
+  participant W as Worker task
+  T->>I: Event
+  I->>Q: Nonblocking enqueue or notification
+  I-->>T: Acknowledge and return
+  Q-->>W: Worker becomes ready
+  W->>W: Validate and process
+```
+
+Follow target-specific register semantics and documented ISR-safe APIs. FreeRTOS provides designated FromISR functions and requires observing port interrupt-priority restrictions. A waking operation may request a context switch according to port requirements. An ISR cannot wait on a normal task mutex. Avoid expensive formatting, arbitrary delay functions and unbounded retries in interrupt context.
+
+### Periodic task pattern
+
+```text
+next_release = monotonic_now()
+repeat:
+    next_release += period
+    do_bounded_work()
+    if now >= next_release:
+        apply defined skip/catch-up/report policy
+    else:
+        wait_until(next_release)
+```
+
+This pseudocode separates scheduled absolute release from a relative delay after computation. A wall clock subject to updates is inappropriate for measuring intervals. Use the target's monotonic timer/clock and account for wrap and resolution. Define what an overrun means rather than endlessly catching up on expired work. FreeRTOS delay-until APIs implement periodic scheduling semantics within a configured tick/clock model; review the exact version and behavior under late calls.
+
+### Worked R7: bounded queue sizing
+
+At 200 samples/s, a consumer stall lasting 0.25 s accumulates about 50 records. At 16 bytes per record payload is 800 bytes. A queue with 64 usable slots contains 1024 payload bytes plus metadata. If it is a 64-physical-slot ring with one reserved slot, actual usable capacity is 63. When consumer recovers at 400 samples/s and arrivals stay 200/s, net drain is 200/s, so the backlog of 50 takes about 0.25 s to clear in the simplified model. Account for burst behavior, phase, scheduler interference, and explicit full policy.
+
+### RTOS lab sequence
+
+1. Implement two periodic task models with hand-checked schedules.
+2. Add a bounded queue and simulate a burst or consumer stall.
+3. Write a producer/consumer contract and distinguish FIFO from latest-sample window.
+4. Demonstrate safe task/ISR data ownership rather than treating shared volatile variables as synchronized.
+5. When a target RTOS is available, create two tasks of documented priorities, inspect event traces, record stack configuration and memory, and check deadline/miss behavior.
+6. Add a resource-sharing demonstration with bounded critical sections and a priority-inversion model. No physical execution claim until actually measured.
+
+A Zephyr native_sim build generates a Linux executable with simulated facilities. Its virtual time and wall time can differ; this is not an emulation of a specific MCU. On an Apple silicon Mac, start with pure Python/C host models, then verify appropriate Linux environment and simulator target support before installing the RTOS SDK.
+
+<a id="linux-io"></a>
+
+## 9. POSIX and Linux I/O
+
+A file descriptor is an integer referring to an opened I/O resource in a process. A descriptor may represent a file, pipe, socket or device interface, with varying operation semantics. Closing the resource at the proper time is part of ownership.
+
+| Interface | Typical use | Important boundary |
+| --- | --- | --- |
+| File | Byte-oriented persistent data | Partial writes and durability semantics |
+| Pipe | Byte stream between processes/threads | No inherent application frame boundaries |
+| Socket | IPC or network communication | TCP stream segments do not preserve application messages |
+| Shared memory | Efficient shared-data access | Synchronization and ownership needed |
+| poll/select | Readiness across descriptors | Readiness does not necessarily mean a full message |
+| epoll | Linux-specific scalable readiness mechanism | Not a native macOS API |
+
+For a positive requested byte count, read returning zero for a normal stream represents EOF; a zero-count call is different. A negative result means inspect errno; EINTR may require retry according to operation semantics. Nonblocking EAGAIN/EWOULDBLOCK indicates temporary lack of readiness. Readiness and successful completion can differ because other threads or operations change resource state. Always define timeouts, termination, short I/O and shutdown behavior.
+
+**Worked S5:** Two ten-byte messages are sent over TCP. The receiver might read 4,9,7 bytes. The first read is insufficient; after the second, the buffer holds 13 bytes, so parse the first ten and keep three pending; the final seven complete second frame. Application message boundaries must follow protocol framing, not receive call length.
+
+**Worked S9:** Fixed 12-byte frame arrives as 5,4,3 bytes. Accumulate exactly 12 before interpreting fields. EOF after nine bytes is truncated record, not a valid frame. If the message has a length field, validate length and arithmetic before allocation or reading payload. See the [networking workbook](04_IoT_Firmware_and_Industrial_IoT.md) for a length-prefixed stream decoder.
+
+### Executable short-read model using a pipe
+
+This POSIX C example creates a local pipe, sends a 12-byte record in pieces, closes the writer, then reads with maximum request size five. The helper does not busy-wait for nonblocking I/O.
+
+```c
+#include <errno.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int write_all(int fd, const unsigned char *src, size_t n) {
+    size_t sent = 0u;
+    while (sent < n) {
+        ssize_t rc = write(fd, src + sent, n - sent);
+        if (rc < 0 && errno == EINTR) continue;
+        if (rc <= 0) return -1;
+        sent += (size_t)rc;
+    }
+    return 0;
+}
+
+static int read_frame(int fd, unsigned char *dst, size_t n) {
+    size_t received = 0u;
+    while (received < n) {
+        size_t remaining = n - received;
+        size_t chunk = remaining < 5u ? remaining : 5u;
+        ssize_t rc = read(fd, dst + received, chunk);
+        if (rc < 0 && errno == EINTR) continue;
+        if (rc < 0) return -1;
+        if (rc == 0) return received == 0u ? 0 : -2;
+        received += (size_t)rc;
+    }
+    return 1;
+}
+
+int main(void) {
+    int fds[2];
+    const unsigned char input[12] = "abcdefghijkl";
+    unsigned char output[12] = {0};
+    if (pipe(fds) != 0) return 1;
+    if (write_all(fds[1], input, 5u) != 0 ||
+        write_all(fds[1], input+5u, 4u) != 0 ||
+        write_all(fds[1], input+9u, 3u) != 0) {
+        close(fds[0]); close(fds[1]);
+        return 1;
+    }
+    if (close(fds[1]) != 0) {
+        close(fds[0]);
+        return 1;
+    }
+    int frame = read_frame(fds[0], output, sizeof output);
+    int eof = read_frame(fds[0], output, sizeof output);
+    int close_status = close(fds[0]);
+    if (frame != 1 || eof != 0 || close_status != 0 ||
+        memcmp(input, output, sizeof input) != 0) return 1;
+    puts("PASS: complete bounded frame and EOF");
+    return 0;
+}
+```
+
+This is a small, blocking, local pipe exercise with a known finite writer. The sender writes only 12 bytes, below ordinary supported pipe buffering in the target learning environment. An interactive or nonblocking service needs timeout/readiness handling, safe resource bounds and an appropriate cancellation/shutdown policy. Do not extend this into an indefinitely blocking event loop without defining termination.
+
+### Linux vs macOS
+
+macOS supports many portable C and POSIX APIs, so basic process, file, socket, mutex and pipe exercises can begin there. However, epoll, Linux-specific /proc, Linux device trees, kernel modules and Linux driver interfaces are not macOS facilities. Use a suitable disposable Linux VM or documented remote environment for these exercises. Do not run Linux kernel commands blindly on your native Mac. Raising a normal Linux/macOS thread priority does not by itself prove hard real-time timing.
 
 <a id="s5"></a>
 
-## 5. Embedded Linux：從host到root filesystem
+## 10. Embedded Linux system build, boot and deployment
 
-| 名詞 | 功能 |
+Embedded Linux systems commonly include early firmware/bootloader, a kernel with drivers, hardware description data where required, and a root filesystem. Init starts user-space services. The boundary between each startup component depends on the target boot architecture.
+
+```mermaid
+flowchart LR
+  A["Reset and boot firmware"] --> B["Bootloader"]
+  B --> C["Kernel and hardware description"]
+  C --> D["Root filesystem"]
+  D --> E["Init and system services"]
+  E --> F["Application"]
+```
+
+| Component | Role |
 | --- | --- |
-| Bootloader | 初期硬體設定與載入kernel；流程依板而異 |
-| Kernel | 排程、記憶體與drivers |
-| Device tree | 描述非自動探測硬體；不是driver本身 |
-| Root filesystem | 程式、libraries、設定與init |
-| Buildroot／Yocto | 可重建系統映像的框架；不是同一工具的別名 |
+| Boot firmware / bootloader | Perform necessary early initialization and load the next component |
+| Kernel | Scheduling, virtual memory, device access, filesystems, networking |
+| Device tree | Describe hardware that cannot necessarily be self-enumerated |
+| Root filesystem | Executables, libraries, configuration, init/service data |
+| Init system | Start and supervise user-space services under configured policy |
+| Toolchain | Compiler, assembler, linker, libraries, tools matched to target |
+| Buildroot | Generate embedded Linux system components from reproducible configuration |
+| Yocto Project | Framework for constructing customized Linux distributions and images; not another name for Buildroot |
 
-Buildroot生成toolchain／kernel／rootfs等組件，使用Linux build host。保存defconfig、board overlay、package recipe、source hashes與版本，才能重建。只備份一張SD card image不等於可維護的build流程。[S3]
+Device tree supplies data-driven hardware description and bindings, not the peripheral driver's implementation. A driver reads matched properties and uses kernel facilities to operate the device. Avoid treating device tree properties as unrestricted universal register operations.
 
-**例 S7：部署的ABI。** Mac編譯的Mach-O arm64 executable不能因為Raspberry Pi也有Arm CPU就直接當Linux ELF執行。ISA僅是條件之一；OS ABI、dynamic loader、library版本也要符合。
+### Cross-compilation and ABI
 
-QEMU模擬的是選定machine model；不能隨便拿任意Raspberry Pi image期待完整週邊都支援。先使用文件明確支援的target與對應image配置，再進真實板。[S4]
+**Worked S7:** A Mac-built arm64 Mach-O executable cannot be assumed runnable on an arm64 Linux board. The instruction set may match, but OS ABI, executable format, system calls, dynamic linker and libraries must also match. Even two Linux systems using different architectures or target libc configurations can require different executables.
 
-### 5.1 Driver與user space的責任
+For an illustrative C project:
 
-Driver以kernel提供的接口管理裝置；user process不能直接當kernel pointer使用。Kernel context限制（是否可sleep、持何種lock、copy_to/from_user）會影響正確性。先在disposable Linux VM做user-space服務與虛擬device，再研究driver。Kernel API會變，舊書範例需對照當前文件。[S5]
+```text
+Host C source + headers
+    -> selected target compiler
+    -> target object files
+    -> linker and target sysroot
+    -> target executable
+    -> target loader and libraries
+```
+
+A cross-toolchain prefix and sysroot select the intended architecture and development headers/libraries. Linkers may report missing symbols or wrong object types; understand whether the error is a compile, link, loader or runtime problem. Inspect artifacts with appropriate commands such as file or readelf (available in Linux toolchain environments). On macOS, local artifact tooling is different; use tools matching the file format and target.
+
+### Buildroot workflow
+
+Read the official [Buildroot manual](https://buildroot.org/downloads/manual/manual.html). Use a supported Linux build host and an explicitly documented board or QEMU configuration. Save the Buildroot version, defconfig, board-specific settings, source hashes/versions, overlays, custom package definitions, and the build command. Buildroot supports customization and external trees; which layout is appropriate depends on version and project.
+
+A saved SD-card image alone is not a reproducible system build. Document how to generate, boot and recover the image. QEMU emulates a chosen machine model and supported device facilities; a random Raspberry Pi image may not be compatible. Select a supported configuration rather than assuming emulation covers physical peripherals.
+
+### Mac-first progression
+
+The published Spring 2026 ECEN 5713 page indicated an x86-64 host requirement at that time. It is not a guarantee of Spring 2027 requirements. An ARM64 Linux VM on an M2 can support many Linux concepts, but confirm actual course/SDK architecture and lab resources. Start native C, then user-space Linux, then a documented Linux image workflow.
+
+<a id="linux-drivers"></a>
+
+## 11. Linux drivers, kernel context and user-space responsibilities
+
+A driver translates device operations into appropriate kernel interfaces. User space should normally use documented interfaces and permission controls rather than treat kernel pointers as ordinary user pointers.
+
+```mermaid
+flowchart LR
+  A["User process"] -->|read, write, ioctl or subsystem API| B["Kernel interface"]
+  B --> C["Driver and subsystem"]
+  C --> D["Bus or device abstraction"]
+  D --> E["Hardware"]
+```
+
+Linux driver APIs evolve. Use kernel documentation for the version and subsystem actually targeted. Distinguish driver probe/bind, initialization, runtime access, interrupt handling, power management and removal/cleanup. A device file may be exposed by a driver or subsystem; it is not necessarily a memory-mapped device itself.
+
+| Context concern | Reason |
+| --- | --- |
+| May the current context sleep? | Some interrupt/atomic contexts forbid blocking operations |
+| Which lock is held? | A sleeping operation while holding an unsuitable lock may violate kernel rules |
+| Which address space is used? | User pointers require appropriate kernel APIs/checks |
+| How is data transferred? | Copy, mapping and DMA have distinct constraints |
+| What can happen during removal? | Pending operations and references must be safely handled |
+| Which privilege is required? | Loading drivers and configuring systems can be consequential |
+
+An application driver boundary and a kernel driver boundary are different. Start with a user-space program in a disposable VM, learn file descriptors and error paths, then review kernel driver code and subsystem documentation. Do not load unknown modules or modify an active system to learn an API.
+
+### Failure-case checklist
+
+- Device discovery fails: inspect supported configuration, device description and documented logs.
+- Open fails: distinguish missing device, permissions and busy state.
+- Read returns short, EOF or error: follow interface contract rather than assuming complete data.
+- Interrupt completes late: validate request ownership/generation and timeout policy.
+- Device removal: stop pending work and safely release resources as documented.
+- Power transition: preserve/reinitialize state according to target's driver and system policy.
 
 <a id="s6"></a>
 
-## 6. 更新、診斷與練習
+## 12. Reliability, update, and timing evidence
 
-可靠更新要考慮完整性、來源真實性、版本相容、斷電、rollback與storage。Checksum能偵測部分損壞，但不是數位簽章。A/B partition的inactive image經驗證後才切換，首次開機未通過health check則rollback；實際bootloader支援與atomic metadata更新仍需設計。
+Reliable software must handle malformed input, unexpected hardware status, race-free shutdown, controlled retries and incomplete updates. A checksum only detects certain corruption; a digital signature verified under an authorized key policy establishes a different kind of authenticity/integrity. Use the [networking/security workbook](04_IoT_Firmware_and_Industrial_IoT.md) for lifecycle and OTA design.
 
-**例 S8：更新空间。** 兩份64 MiB系統image需128 MiB，外加bootloader、metadata與persistent data。128 MiB flash不代表剛好能用，因為不能漏掉其他區域。這是空間模型，不是已實作OTA。
+**Worked S8:** A planned A/B image layout includes two 64 MiB images: 128 MiB for images alone. Bootloader, metadata, boot-control state, data/logs, erase alignment and reserve require additional storage; a 128 MiB flash is not enough just because the images sum to 128. A physical update requires supported bootloader, authenticated validation, safe metadata update and recovery policy. Do not infer a fully secure OTA from a slot diagram.
 
-### Mac路線
+An interrupted update may leave a partial inactive image. A candidate must be verified before activation, and a trial boot must have defined health criteria and recovery. Rollback/fallback policy must not authorize a prohibited version. Use an abstract state model and a safe controlled target when progressing from theory to hardware.
 
-P1先在原生Mac做C core；P3在Linux VM做network service；P8再做Buildroot/QEMU。ECEN5713公開Spring2026頁面仍指定x86-64 host，本筆記的M2自學方案不聲稱等同課堂支持配置，入學前須確認當期要求。[S6]
+### Measure timing and resource usage
 
-### 練習
+| Evidence | Record |
+| --- | --- |
+| Scheduler simulation | Model assumptions, horizon, algorithm and event trace |
+| Host concurrency | OS, hardware/VM, compiler flags, workload and contention |
+| RTOS target | Board/clock, port/version, tick, priorities, queue/stack settings |
+| Deadline | Precise release and completion definitions, miss count, target |
+| Latency | min, median, percentile method, observed max, sample count |
+| Stack and memory | Map/configuration, measured peak analysis, interrupt nesting |
+| Reproduction | Source revision, command, raw logs and analysis script |
 
-1. N=16、保留一格的ring能放幾筆？
-2. TCP傳100 bytes，read只回30是否必然丟包？
-3. 為何在ISR／持spinlock時不能任意呼叫可能sleep的函式？
-4. Unit tests全過是否代表driver與實機都正確？
+A million observed jobs without a miss are useful evidence but not a proof for the next job. A p99 measurement is not a WCET. Simulation is a mathematical model, host workloads are affected by host scheduling, and physical boards have additional hardware behavior. Report them separately.
 
-<details><summary>解答</summary>
+<a id="labs"></a>
 
-1. 15筆；full/empty表示法需要那一格。
-2. 不一定，stream可分段交付；繼續讀並依framing組包。
-3. Context不允許阻塞或持鎖者無法排出，可能違反kernel規則／造成死鎖；查具體API與context。
-4. 不能，尚有ABI、integration、timing與硬體差異。
+## 13. Laboratory progression and worked answers
+
+### Projects
+
+| Milestone | Deliverable | Acceptance |
+| --- | --- | --- |
+| Portable core | C library, status contract, deterministic tests | Valid and invalid input cases pass |
+| Concurrency | Mutex/atomic demonstration | Preserved invariant; clean error handling |
+| Scheduler model | RM/EDF and response-time calculations | Hand-example traces and miss cases match |
+| Bounded queue | Producer/consumer or event model | Overflow policy, count bounds and shutdown behavior |
+| Linux service | Local frame parser and file/socket/pipe handling | Short reads, EOF, retry and timeout contracts |
+| Embedded image | Documented Buildroot/QEMU or supported target workflow | Reproducible configuration and boot evidence |
+| Board integration | Real sensor/RTOS or Linux adapter | Bus, timing, error, target memory and logs measured |
+
+The existing [Projects](Projects.md) specifies P1, P2, P3 and P8 directions. Full projects are planned until independently implemented and tested. Use the original code examples as references, not as your own claimed portfolio implementation.
+
+### Conceptual and quantitative questions
+
+1. A one-slot-reserved ring has N=16. What is usable capacity?
+2. A TCP sender transmits 100 bytes; the receiver's read returns 30. Is this necessarily packet loss?
+3. Why is calling a sleeping API in an ISR or while holding an inappropriate spinlock problematic?
+4. Why is a mutex not sufficient to rule out deadlock?
+5. For tasks (C,T)=(1,5),(2,10), calculate U and the low-priority response with B=0, D=T.
+6. If D for one task becomes 2 ms while T stays 10 ms, can the EDF implicit-deadline U<=1 result be applied unchanged?
+7. A task releases at t=20, executes 3 ms, waits 4 ms, then finishes. D=6. What are R and deadline status?
+8. A FIFO receives 200/s and stalls 0.25 s. How many records and payload bytes at 16 B/record?
+9. In the timing trace, explain why sampled maximum response is not a WCET or proof of all future deadlines.
+10. Why is an arm64 Mac binary not automatically executable on an arm64 Linux target?
+11. Why is device tree not the same as driver code?
+12. What test evidence is required before claiming reliable recovery from an interrupted firmware update?
+
+<details><summary>Answers</summary>
+
+1. Fifteen.
+2. No: TCP is a stream. Continue receiving, using protocol framing and handling EOF/timeout.
+3. These contexts can restrict sleeping or task rescheduling; violating the rules may cause deadlock or kernel failure.
+4. Locks provide mutual exclusion, not guaranteed acquisition ordering or progress. Define lock order and bounded handling.
+5. U=1/5+2/10=0.4. Low R starts 2, becomes 2+ceil(2/5)×1=3, then 3. It meets D=10 under the model.
+6. No. Its implicit-deadline assumption fails; use an applicable demand/response analysis.
+7. R=3+4=7 ms from release; absolute deadline=26 and completion at 27, so it misses.
+8. Approximately 50 records and 800 payload bytes, plus metadata and phase/burst margin.
+9. Execution varies across paths, timing and interference; finite observations do not establish a bound.
+10. ISA is only one requirement; executable format, OS ABI, loader and libraries must match.
+11. It describes hardware and configuration; driver code implements the device interaction.
+12. A defined authenticity and version policy, recovery-state tests with controlled interruptions, and actual target evidence with relevant storage/bootloader behavior. A model does not prove board-level recovery.
 
 </details>
 
-| ID | 原始來源 | 對應內容 |
-| --- | --- | --- |
-| S1 | [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) | 記憶體錯誤檢查及限制 |
-| S2 | [OSTEP，作者公開書](https://pages.cs.wisc.edu/~remzi/OSTEP/) | Processes、Concurrency introduction、Locks、Condition Variables |
-| S3 | [Buildroot manual](https://buildroot.org/downloads/manual/manual.html) | Host requirements、configuration、project customization |
-| S4 | [QEMU Arm system docs](https://www.qemu.org/docs/master/system/target-arm.html) | Machine models與emulation邊界 |
-| S5 | [Linux Driver Basics](https://docs.kernel.org/driver-api/basics.html) | Kernel API與context限制 |
-| S6 | [ECEN5713公開課程頁](https://sites.google.com/colorado.edu/ecen5713/home) | 進階課範圍與歷史host要求 |
+<a id="sources"></a>
 
-這裡的例題與C core為自編；大型project、driver、OTA部署為planned。
+## 14. Open courses and primary documentation
+
+| Source | Study direction |
+| --- | --- |
+| [Operating Systems: Three Easy Pieces](https://pages.cs.wisc.edu/~remzi/OSTEP/) | Processes, virtual memory, concurrency introduction, locks, condition variables and persistence. The lost-update example above uses independently chosen values. |
+| [Liu & Layland, 1973](https://www.cs.ru.nl/~hooman/DES/liu-layland.pdf) | Original scheduling model, fixed priority and deadline-driven results; study assumptions before theorem use. |
+| [Baruah/Burns/Davis, RTSS 2011 author slides](https://www-users.york.ac.uk/~rd17/papers/RTSS2011_MC_slides.pdf) | Response-time recurrence in stated model; a blocking term requires an applicable bounded-blocking model. |
+| [FreeRTOS mutexes](https://www.freertos.org/Documentation/02-Kernel/02-Kernel-features/02-Queues-mutexes-and-semaphores/04-Mutexes), [task notifications from ISR](https://freertos.org/Documentation/02-Kernel/04-API-references/05-Direct-to-task-notifications/07-xTaskNotifyFromISR), [queue receive from ISR](https://www.freertos.org/Documentation/02-Kernel/04-API-references/06-Queues/10-xQueueReceiveFromISR) | Priority inheritance, task ownership and version/port-specific ISR operations. |
+| [Zephyr native_sim](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html) | Linux simulation environment and distinction between simulation and target timing. |
+| [POSIX specification](https://pubs.opengroup.org/onlinepubs/9799919799/) | Portable process, thread, synchronization and I/O APIs. |
+| [Clang ASan](https://clang.llvm.org/docs/AddressSanitizer.html) | Supported memory bug detection and limitations. |
+| [Buildroot manual](https://buildroot.org/downloads/manual/manual.html), [Yocto Project documentation](https://docs.yoctoproject.org/) | Build/target system construction and customization. |
+| [QEMU Arm system documentation](https://www.qemu.org/docs/master/system/target-arm.html) | Supported machine models and emulation limits. |
+| [Linux driver basics](https://docs.kernel.org/driver-api/basics.html), [Linux and devicetree](https://docs.kernel.org/devicetree/usage-model.html) | Kernel context and data-driven hardware configuration. |
+| [Public ECEN 5713 course site](https://sites.google.com/colorado.edu/ecen5713/home) | Historical course scope and host requirement; confirm current term. |
+
+Examples and exercises are original teaching material, not commercial textbook question reproductions. The earlier host examples passed debug/release testing; this chapter's runnable examples are designed for a compatible C/POSIX and Python host. No Linux image boot, physical RTOS scheduling guarantee, kernel-driver deployment or measured hardware performance is asserted.

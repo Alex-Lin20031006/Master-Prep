@@ -1,0 +1,749 @@
+# Computing Foundations, C/C++ and Firmware Development
+
+**From your first executable to a tested, maintainable firmware module**
+
+> [!NOTE]
+> This independent study notebook assumes you have attended programming classes but may not have built a program on your own. Start on a Mac with CLion; a development board is not required for Chapters 1–11. The material is preparation, not an official CU Boulder course handout. Examples are original unless explicitly attributed.
+
+[Study guide](README.md) · [Data structures](Data%20Structures%20notes.md) · [Reference projects](ESE_Core/Projects.md)
+
+## Contents
+
+1. [Think like a systems engineer](#1-think-like-a-systems-engineer)
+2. [Units and information representation](#2-units-and-information-representation)
+3. [Write, build and run your first C program](#3-write-build-and-run-your-first-c-program)
+4. [Variables, types and numerical reasoning](#4-variables-types-and-numerical-reasoning)
+5. [Control flow, functions and input validation](#5-control-flow-functions-and-input-validation)
+6. [Arrays, pointers and memory](#6-arrays-pointers-and-memory)
+7. [Structured data, bit operations and contracts](#7-structured-data-bit-operations-and-contracts)
+8. [Test a sensor statistics module](#8-test-a-sensor-statistics-module)
+9. [Debugging and toolchain diagnosis](#9-debugging-and-toolchain-diagnosis)
+10. [Modular C, CMake and Git](#10-modular-c-cmake-and-git)
+11. [Modern C++ for embedded development](#11-modern-c-for-embedded-development)
+12. [Rolling statistics and firmware interfaces](#12-rolling-statistics-and-firmware-interfaces)
+13. [Engineering comprehension review](#13-engineering-comprehension-review)
+14. [Sources and learning checklist](#14-sources-and-learning-checklist)
+
+## 1. Think like a systems engineer
+
+A computer receives input, transforms it with a program, stores the result and produces an output. An embedded computer is part of a larger physical system: a watch, an environmental sensor, or an appliance. The program must meet requirements for time, energy, memory, and behavior when something goes wrong.
+
+```mermaid
+flowchart LR
+  A["Physical world"] --> B["Sensor and input"]
+  B --> C["Validate"]
+  C --> D["Process"]
+  D --> F["Report or control"]
+  C --> E["Error status"]
+  G["Power and clock"] --> D
+  H["Test vectors"] --> C
+  classDef inputStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef computeStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  classDef outputStage fill:#FEF3C7,stroke:#B45309,color:#452B12;
+  class A,B,H inputStage;
+  class C,D computeStage;
+  class E,F outputStage;
+```
+
+Imagine a wrist-worn device with a sample rate of 50 Hz. A sensor produces numerical readings; firmware records them, filters noise, and sends data to another device. Each step has a contract. A sample can be out of range, a queue can fill, communication can fail, and battery energy is finite. These constraints explain why even a small host-side C project is valuable preparation.
+
+| Layer | Question it answers | Example |
+| --- | --- | --- |
+| Algorithm | What steps solve the problem? | Sum five samples and divide by five |
+| Program | How do we express those steps? | C source code |
+| Instruction set architecture (ISA) | Which operations can the CPU execute? | Load, add, store |
+| Microarchitecture | How are those instructions implemented? | Pipeline, cache, ALU |
+| Circuit | What physical components implement logic? | Gates, flip-flops |
+| Firmware | How does the device operate? | Sample acquisition and status handling |
+| Driver | How does software operate a particular peripheral? | SPI sensor transactions |
+| OS / RTOS | How are shared resources managed? | Tasks, scheduling, synchronization |
+| Protocol | How do systems agree on message meaning? | BLE, MQTT |
+| Verification | What evidence supports correctness? | Test results and measured timing |
+
+Terms: a CPU executes instructions. Registers hold small amounts of state; CPU registers and peripheral control registers have different roles. RAM is usually volatile working memory. Flash retains contents without power and has different write/erase constraints. A bus transfers addresses, data or control. An API describes a software contract; it is not a hardware pinout.
+
+Learn in three passes: first explain the purpose of a concept aloud; second trace examples on paper; third execute the experiments and evaluate their limitations. Avoid confusing software simulations with physical measurements.
+
+## 2. Units and information representation
+
+A **bit** is either 0 or 1. A byte in the target examples contains eight bits. A bit pattern has no universal meaning: 0101 could mean the unsigned number 5 or a set of enabled switches. An encoding maps information to a pattern; a type constrains the legal values and operations. An address identifies a location, not its contents.
+
+| Representation | Example | Meaning |
+| --- | --- | --- |
+| Decimal | 13 | Base ten |
+| Binary | 1101 | 8 + 4 + 0 + 1 |
+| Hexadecimal | 0xD | One hex digit represents four bits |
+| Signed two's complement | 11111111 in 8 bits | -1 |
+| Unsigned | 11111111 in 8 bits | 255 |
+| Address | 0x1000 | A location, not the number stored there |
+
+For n unsigned bits, the representable range is 0 to 2^n - 1. An n-bit two's complement integer ranges from -2^(n-1) to 2^(n-1)-1. C signed overflow is undefined behavior even on machines that use two's complement. Hardware representation and the C abstract machine are different layers.
+
+| Unit | Meaning | Relationship |
+| --- | --- | --- |
+| Hz | Cycles per second | T = 1/f |
+| ms | Millisecond | 0.001 s |
+| bit/s vs byte/s | Data rate | Eight bits per byte in this model |
+| kB vs KiB | Decimal vs binary capacity | 1000 B vs 1024 B |
+| V, A, Ω | Voltage, current, resistance | V = IR for an ohmic resistor |
+| W, J | Power, energy | P = VI; E = Pt at constant P |
+
+**Worked example F1.** A node produces 20 bytes at 50 Hz. The payload rate is 20 × 50 = 1000 B/s = 8000 bit/s. This excludes headers, retransmissions and other protocol overhead. The sampling period is 1/50 s = 20 ms.
+
+**Worked example F2.** A device emits a 12-byte record every 20 ms. For two seconds of offline buffering, the minimum payload capacity is 100 records × 12 bytes = 1200 bytes. Metadata may increase this. Specify what happens on the 101st record when the network remains offline.
+
+| Concept | What to ask |
+| --- | --- |
+| State | What information must survive between operations? |
+| Event | What change should software react to? |
+| Latency | How long does one request take? |
+| Throughput | How many requests finish per unit time? |
+| Deadline | By when must a result be ready? |
+| Jitter | How much does timing vary? |
+| Concurrency | Can different activities make progress in the same interval? |
+| Parallelism | Can they actually execute simultaneously? |
+
+**Try it:** Find the period of 2 kHz; calculate the energy of a 3 V, 2 mA load running for 5 s; explain whether one CPU switching between two tasks is necessarily executing them in parallel.
+
+<details><summary>Answers</summary>
+
+0.5 ms; 3 × 0.002 × 5 = 0.03 J; no, time-sharing supports concurrency without simultaneous execution.
+
+</details>
+
+## 3. Write, build and run your first C program
+
+Create a C executable project in CLion, using C17. It normally contains a main.c and CMakeLists.txt. CLion is an IDE; Clang or GCC is the compiler. The terminal and the IDE are two ways to invoke the toolchain.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int sample = 72;
+    printf("Sample: %d bpm\n", sample);
+    return 0;
+}
+```
+
+Save as main.c. In the project directory, run:
+
+```sh
+cc --version
+git --version
+cc -std=c17 -Wall -Wextra -Wpedantic -g -O0 main.c -o demo
+./demo
+```
+
+Expected output: Sample: 72 bpm. The bpm label is an illustrative unit, not a medically validated measurement. -g adds debugging information; -O0 reduces optimization to make source-level stepping easier.
+
+| Stage | Input → output | Common problem |
+| --- | --- | --- |
+| Preprocessing | Source + headers + macros → expanded source | Missing header |
+| Compilation and assembly | Source → object files | Syntax and type diagnostics |
+| Linking | Object files + libraries → executable | Undefined symbol |
+| Execution | Executable → behavior | Logic, invalid input or memory issue |
+
+**Exercise:** Change the sample to 80. Predict the output before running it. Then deliberately remove a semicolon, read the first compiler diagnostic, repair it and rebuild. Learn to distinguish a compile-time error from a runtime error.
+
+### Inspect individual build stages
+
+```sh
+cc -std=c17 -E main.c -o main.i
+cc -std=c17 -S main.c -o main.s
+cc -std=c17 -c main.c -o main.o
+cc main.o -o demo
+```
+
+The assembly depends on compiler, target, and chosen options. Do not assume the instructions generated for an Apple silicon host match an STM32 target. Compare two optimization levels as a learning exercise; never infer target timing from host assembly alone.
+
+## 4. Variables, types and numerical reasoning
+
+A declaration introduces a name and type. Initialization provides the first value. Assignment changes the value of an existing object.
+
+| C expression | Plain meaning |
+| --- | --- |
+| int count = 0; | Create an integer initialized to zero |
+| count += 1; | Read, add, write |
+| double avg = (double)sum / count; | Floating-point division when count is valid |
+| const uint16_t value = 400; | Cannot modify through this object |
+| sizeof array / sizeof array[0] | Element count only when array really is an array |
+
+**Worked example C1.** 376 / 5 uses integer division if both operands are integers: the result is 75. Casting this result to double does not restore the fraction. Cast a numerator before division to get approximately 75.2. A debugger may display 75.200000000000002 because not all decimal fractions have finite binary representations. Formatting with %.1f changes presentation, not the underlying value.
+
+> [!WARNING]
+> Reject invalid denominators before division. Integer division by zero is undefined behavior. Do not depend on a floating-point divide-by-zero producing the same infinity or NaN on every C implementation.
+
+| Type | Typical use | Caution |
+| --- | --- | --- |
+| int | Ordinary integer arithmetic | Width depends on target |
+| uint8_t, uint16_t, uint32_t | Exact-width unsigned values where supplied | Modular wrap is defined but may violate requirements |
+| int32_t | Exact-width signed values where supplied | Signed arithmetic overflow is undefined |
+| size_t | Object sizes and nonnegative indices | Validate signed values before casting |
+| float, double | Approximate measurements | FPU availability, representation and costs vary |
+| bool | Logical conditions in C17 with stdbool.h | False is not necessarily an invalid measurement |
+| char | Character and byte-oriented access | Plain char signedness is implementation-defined |
+
+**Worked example C2.** A 12-bit ADC provides codes 0..4095. A 1000-sample total can reach 4,095,000. A uint16_t maximum of 65,535 is insufficient. A uint32_t can represent the bound. For 32 samples of any uint16_t value, the max sum is 2,097,120. Calculate bounds before selecting types.
+
+### Conversion traps
+
+Integer promotions occur before many operations. A cast after an operation cannot repair undefined behavior that occurred during the operation. A negative input cast to size_t becomes a large unsigned value; validate the original signed value first. A right shift of an unsigned value is a logical shift; do not assume identical behavior for negative signed values. In C17 use hexadecimal or decimal integer constants rather than relying on compiler-specific binary literals.
+
+## 5. Control flow, functions and input validation
+
+A loop repeats a block. An if statement selects a path. A function packages a responsibility with named parameters and a result. Trace a small program before writing a larger one.
+
+```c
+#include <stdbool.h>
+#include <stdio.h>
+
+static bool valid_count(int count, int capacity) {
+    return count > 0 && count <= capacity;
+}
+
+int main(void) {
+    const int samples[] = {70, 72, 75, 79, 80};
+    const int count = 5;
+    int sum = 0;
+
+    if (!valid_count(count, 5)) {
+        fputs("Invalid sample count\n", stderr);
+        return 1;
+    }
+
+    for (int i = 0; i < count; ++i) {
+        sum += samples[i];
+    }
+    printf("Average: %.1f\n", (double)sum / count);
+    return 0;
+}
+```
+
+| Iteration | i | sample | sum after addition |
+| --- | ---: | ---: | ---: |
+| Initial | - | - | 0 |
+| 1 | 0 | 70 | 70 |
+| 2 | 1 | 72 | 142 |
+| 3 | 2 | 75 | 217 |
+| 4 | 3 | 79 | 296 |
+| 5 | 4 | 80 | 376 |
+
+Average = 75.2. When i becomes 5, i < count is false. An accidental i <= count reads the sixth element of a five-element array.
+
+A program that receives interactive data must also validate the conversion from text. A stronger approach than atoi is fgets followed by strtol, checking the end pointer, range, and conversion errors. Check any stream read failure, and decide how to handle an incomplete line. Successful parsing of an integer does not mean that the integer is legal for an array length.
+
+### Guided practice
+
+1. Predict valid_count(-1,5), valid_count(0,5), valid_count(5,5), valid_count(6,5).
+2. Explain how short-circuit evaluation of && avoids evaluating its right operand when the left operand is false.
+3. Add a separate calculate_average function with an explicit nonzero-count precondition. Explain which caller enforces that precondition.
+4. Design a status result for an empty dataset that is distinct from a valid average of zero.
+
+<details><summary>Answers</summary>
+
+False, false, true, false. The right operand is evaluated only when the left is true. A function may require a validated count; callers must respect and tests must cover this contract. Use a boolean/status plus an output parameter, not a numeric sentinel that overlaps the valid domain.
+
+</details>
+
+## 6. Arrays, pointers and memory
+
+An array is contiguous storage for elements of the same type. Its first index is zero. A pointer identifies an object or function; it is not the target value itself. Assume four uint16_t elements on a machine with eight-bit bytes. The addresses below are illustrative, not actual addresses guaranteed by C.
+
+```mermaid
+flowchart LR
+  P["p points to the first element"] --> A["Index 0<br/>100<br/>0x1000"]
+  A --- B["Index 1<br/>104<br/>0x1002"]
+  B --- C["Index 2<br/>98<br/>0x1004"]
+  C --- D["Index 3<br/>103<br/>0x1006"]
+  D -.- E["One-past boundary<br/>0x1008<br/>Do not dereference"]
+  classDef arrayCell fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef boundaryCell fill:#FEE2E2,stroke:#B91C1C,color:#611A1A;
+  class A,B,C,D arrayCell;
+  class E boundaryCell;
+```
+
+| Expression | Meaning |
+| --- | --- |
+| &sample | Address of sample |
+| int *p = &sample; | Pointer to an int object |
+| *p = 90; | Store 90 into the referenced object |
+| samples[i] | Element at a valid index |
+| *(samples + i) | Equivalent element access in bounds |
+| const uint16_t *samples | Read through this pointer, not write through it |
+
+An array is not a pointer variable. Many expressions convert an array into a pointer to its first element, but sizeof on the actual array is an exception. A function parameter written as an array is adjusted to a pointer, so sizeof samples in that function measures the pointer. Pass the element count explicitly; if useful, also pass capacity.
+
+```c
+#include <stddef.h>
+#include <stdint.h>
+
+/* Requires count <= 32 and at least count readable elements. */
+static uint32_t sum_samples(const uint16_t *samples, size_t count) {
+    uint32_t sum = 0;
+    for (size_t i = 0; i < count; ++i) {
+        sum += samples[i];
+    }
+    return sum;
+}
+```
+
+This is a contract illustration, not a fully defensive public API. See [host_stats_lab.c](ESE_Core/examples/host_stats_lab.c) for a defensive implementation. A non-null pointer does not itself prove that the buffer is long enough.
+
+**Address trace C3.** If p points to the first of four uint16_t objects, p+2 refers to index 2, four bytes after the beginning in this example. p+4 can serve as the one-past boundary in pointer arithmetic and comparison, but it cannot be dereferenced. Pointer arithmetic outside the permitted array boundary is not a general method for manipulating arbitrary addresses.
+
+### Scope, lifetime and storage duration
+
+| Term | Meaning | Typical mistake |
+| --- | --- | --- |
+| Scope | Where a name is visible | Confusing visibility with object existence |
+| Automatic storage duration | Usually ordinary locals | Returning a pointer to a local object |
+| Static storage duration | Exists for the entire program execution | Assuming shared writes are automatically safe |
+| Allocated storage | Memory obtained via malloc and released by free | Leaks, double free, use after free |
+| Ownership | Who is responsible for a resource | Two parts of software both freeing the same object |
+| Alignment | Address restrictions for a type | Treating arbitrary byte buffers as aligned structs |
+
+```mermaid
+flowchart TB
+  A["Executable image"] --> B["Text and read-only data"]
+  A --> C["Initialized data and BSS"]
+  D["Runtime allocations"] --> E["Heap where supported"]
+  D --> F["Stack and call frames"]
+  classDef memoryArea fill:#E2E8F0,stroke:#475569,color:#152535;
+  class B,C,E,F memoryArea;
+```
+
+A linker script arranges sections according to a target memory map. Stack direction and physical placement vary; a compiler may keep local objects in registers or optimize them away. On an MCU, initialized data is commonly copied into RAM and BSS zeroed during startup, while code may execute from Flash. Verify the actual linker map and startup implementation.
+
+**Worked memory budget.** A 10-entry uint16_t buffer occupies 20 bytes of payload. Two size_t fields, a running sum, padding, and other metadata add overhead. Use sizeof on the actual struct and the target linker map; do not blindly add fields without considering alignment. On a tiny MCU, bound stack use and avoid uncontrolled allocation. A fixed buffer is not automatically thread-safe.
+
+### Practice: find the lifetime bug
+
+```c
+/* Incorrect example: do not dereference the return value. */
+int *bad_pointer(void) {
+    int sample = 72;
+    return &sample;
+}
+```
+
+The lifetime of the automatic object ends when the function returns. Return its value, let the caller supply storage, or deliberately manage the lifetime of a resource. A static local object has different lifetime but introduces shared mutable state and reentrancy concerns.
+
+## 7. Structured data, bit operations and contracts
+
+A struct groups related data. An enum names status values. Do not serialize a struct simply by copying its raw memory across a communication link: padding, alignment, byte order, and ABI can vary.
+
+```c
+#include <stdint.h>
+
+enum sensor_status { SENSOR_OK, SENSOR_EMPTY, SENSOR_BAD_INPUT };
+struct sample {
+    uint32_t sequence;
+    uint16_t reading;
+};
+```
+
+Use a protocol-defined representation. To decode two little-endian octets 0x34 and 0x12, the value is 0x1234 = 4660. Check length before reading.
+
+```c
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+static bool decode_u16_le(const uint8_t *data, size_t n, uint16_t *out) {
+    if (data == NULL || out == NULL || n < 2u) {
+        return false;
+    }
+    *out = (uint16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
+    return true;
+}
+```
+
+### Bit masks
+
+Suppose an ordinary RAM variable contains 0x05 (0101). To set bit 1, OR with 1u << 1 and obtain 0x07. To clear bit 0, AND with the complement of 1u and obtain 0x06 if starting from 0x07, or 0x04 if starting from 0x05. For a register of an explicit width, use masks appropriate to that width.
+
+| Operation | Example on ordinary unsigned RAM | Meaning |
+| --- | --- | --- |
+| Set | flags |= mask; | Set selected bits |
+| Clear | flags &= ~mask; | Clear selected bits |
+| Toggle | flags ^= mask; | Invert selected bits |
+| Test | (flags & mask) != 0u | Is any selected bit set? |
+
+> [!CAUTION]
+> Memory-mapped registers can have side effects. A write-one-to-clear (W1C) register may require writing a mask rather than read-modify-write. Some registers clear on read. Read the device manual. volatile alone does not provide atomicity, mutual exclusion, or the hardware memory barriers a platform may require.
+
+### Document a function's responsibilities
+
+| Contract component | Question |
+| --- | --- |
+| Input | Is NULL allowed? Is length valid? Are units specified? |
+| Success | What result/status is returned? Which outputs are written? |
+| Failure | Is output preserved, cleared, or partially written? |
+| Ownership | Does the caller or callee own each object? |
+| Execution | Can it block? What is the upper bound of work? |
+| Concurrency | Can multiple tasks or an ISR call it safely? |
+
+For a sample accumulator, a correct precondition might require 1 ≤ count ≤ capacity ≤ 32 and at least count readable objects. If the requirement includes invalid user input, return an explicit failure state rather than making callers invoke undefined behavior.
+
+## 8. Test a sensor statistics module
+
+Follow the [host statistics lab](ESE_Core/examples/host_stats_lab.c). It is a teaching reference, not a personal portfolio achievement. Write your own implementation, compare behavior, and record the differences.
+
+```sh
+cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Werror -g -O0 ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_lab
+/tmp/host_stats_lab
+```
+
+Expected: PASS: normal, single, empty, bounds, null and maximum-value cases.
+
+| Case | Inputs | Expected |
+| --- | --- | --- |
+| Normal | 100,104,98,103 | sum 405, min 98, max 104, mean 101.25 |
+| Single | 100 | All statistics 100 |
+| Empty | count 0 | Failure (no mean) |
+| Too many | count 5 / capacity 4 | Failure, output unchanged |
+| NULL | Missing pointer | Failure |
+| Maximum | 32 × 65535 | Sum 2,097,120 |
+
+An assertion is useful for assumptions and invariants, but an expression inside assert may not execute when NDEBUG is defined. Do not place necessary test operations only inside assert and then report success unconditionally. A test program should always evaluate its check, emit failure information and return a nonzero status on a mismatch. Test the release build too.
+
+### A reusable workflow
+
+```mermaid
+flowchart LR
+  A["Write requirement"] --> B["Predict normal and error cases"]
+  B --> C["Write executable tests"]
+  C --> D["Implement"]
+  D --> E["Run and inspect"]
+  E -->|Failure| D
+  E -->|Success| F["Record results"]
+  classDef reviewStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef resultStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B,C reviewStage;
+  class F resultStage;
+```
+
+For arithmetic, choose test values with clear expected results. Exact floating equality is reasonable for small exactly representable values such as 101.25. For approximate algorithms, define a justified absolute and/or relative tolerance. Avoid declaring success merely because no output appeared.
+
+**Exercise:** Independently implement a count validator and statistics function. Add normal, zero, negative, maximum, over-capacity, and invalid pointer cases as appropriate to the API. Describe how you establish that a failing call does not alter a previously valid output. Add one deliberately incorrect expected value; confirm the test runner returns failure, then restore the real expectation.
+
+## 9. Debugging and toolchain diagnosis
+
+| Operation | What to observe |
+| --- | --- |
+| Breakpoint | Pause near a selected source location |
+| Step over | Execute a line without normally entering a called function |
+| Step into | Enter the called function |
+| Step out | Continue until the current function returns |
+| Continue | Resume until a breakpoint, event or termination |
+| Variables / watch | Inspect values in the current stack frame |
+| Backtrace | Inspect the chain of calls |
+
+Use CLion's Debug action. With a binary built with debug symbols, an LLDB example is:
+
+```text
+lldb /tmp/host_stats_lab
+(lldb) breakpoint set --name compute_stats
+(lldb) run
+(lldb) frame variable count capacity
+(lldb) next
+(lldb) continue
+(lldb) quit
+```
+
+The prompt (lldb) is not part of the command. Debugger versions and OS permissions affect launch. If the IDE crashes but the executable runs, establish whether system LLDB works, inspect the compiler/SDK version and IDE toolchain, and rebuild the cache after changes. Do not rewrite correct C code solely because a debugging tool is broken.
+
+```sh
+cc -std=c17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_san
+/tmp/host_stats_san
+```
+
+AddressSanitizer and UndefinedBehaviorSanitizer inspect supported classes of errors reached in a particular execution. They do not prove absence of bugs, and MCU toolchains may not offer the same features. Test the unoptimized and optimized build. Race detection requires additional techniques, and sanitizer results are not target timing measurements.
+
+### Debugging case study
+
+The program prints an implausible average. Check in this order:
+
+1. Reproduce with a short known dataset.
+2. Confirm all parse and length checks.
+3. Pause before the loop; inspect count and capacity.
+4. Step through each iteration; compare i and sum with a paper trace.
+5. Inspect the types and denominator before division.
+6. Fix the first demonstrated cause, not every suspicious line.
+7. Add a test that would have failed before the repair.
+
+When debugging a board, a host-side test isolates calculation errors from peripheral and electrical errors. It cannot establish SPI signal integrity, interrupt latency, or real battery life.
+
+## 10. Modular C, CMake and Git
+
+A maintainable project separates application logic, platform access and tests. Do not split files just to look sophisticated. Split when responsibilities become distinct.
+
+```text
+sensor-project/
+  CMakeLists.txt
+  README.md
+  .gitignore
+  include/stats.h
+  src/stats.c
+  src/main.c
+  tests/test_stats.c
+```
+
+The header contains declarations, types and contracts. A source file provides definitions. The application entry point chooses the flow. The test entry point provides independent checks.
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(sensor_project C)
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+add_library(stats src/stats.c)
+target_include_directories(stats PUBLIC include)
+add_executable(sensor src/main.c)
+target_link_libraries(sensor PRIVATE stats)
+enable_testing()
+add_executable(test_stats tests/test_stats.c)
+target_link_libraries(test_stats PRIVATE stats)
+add_test(NAME stats_unit COMMAND test_stats)
+```
+
+This is a template for your own files, not a claim that the repository contains that project. Build with:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Use different build directories for different build configurations. CLion profiles are an interface to this build process. Include guards prevent repeated header contents; do not define mutable global storage in every translation unit that includes a header. Use static for file-local functions when they are not part of the public interface.
+
+### Git and reproducibility
+
+```mermaid
+flowchart LR
+  A["Working tree"] -->|git add| B["Staged changes"]
+  B -->|git commit| C["Local repository"]
+  C -->|git push| D["Remote repository"]
+  classDef versionStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B,C versionStage;
+```
+
+Run git status, git diff, stage specific files, inspect git diff --cached, commit, and review git log --oneline. An example commit message is "Add sample count boundary tests". A local commit is not a remote backup, and pushing a public repository publishes the selected files and history.
+
+Ignore generated build folders, IDE-specific artifacts when appropriate, and credentials. Never commit private device identifiers, raw personal data, keys, or tokens. Review your commit identity before publishing, using a GitHub noreply address if desired. If a secret is committed, removing its current file is not enough; rotate/revoke the secret.
+
+Portfolio README checklist: problem, constraints, architecture, reproducible build, test commands, actual outcomes, screenshots or diagrams where helpful, and clear limitations. A good comment explains a reason or precondition rather than restating an obvious operation.
+
+### From host library to firmware library
+
+Define a small portable interface: acquire_sample, process_sample, report_result. On a laptop, the acquisition adapter reads synthetic values. On a board, it calls the real driver. This isolates calculations and unit tests from hardware dependencies. Dependency inversion does not require an elaborate object framework; passing a function or using a simple platform boundary may be enough.
+
+## 11. Modern C++ for embedded development
+
+Learn C memory and numeric behavior first. C++ is a separate language with stronger abstraction and resource-management facilities. It is widely used for host tools and larger firmware, but support for features depends on the target toolchain.
+
+| C technique | C++17 alternative |
+| --- | --- |
+| struct and functions | struct/class with associated operations |
+| Manually acquire/release | RAII: lifetime-managed resources |
+| Raw array with explicit length | std::array for fixed-size data |
+| Explicit dynamic allocation | std::vector or smart pointers where suitable |
+| Status enum | enum class; std::optional when it matches the contract |
+| Repeated type-specific functions | Templates with compile-time type checking |
+
+```cpp
+#include <array>
+#include <cstdint>
+#include <iostream>
+
+int main() {
+    const std::array<std::uint16_t, 4> samples{100, 104, 98, 103};
+    std::uint32_t sum = 0;
+    for (auto value : samples) {
+        sum += value;
+    }
+    std::cout << "Average: "
+              << static_cast<double>(sum) / samples.size() << '\n';
+}
+```
+
+Expected average: 101.25. Compile with c++ -std=c++17 -Wall -Wextra -Wpedantic main.cpp -o demo_cpp. Use std::array when the number of elements is fixed at compile time; a vector can grow but may allocate and move storage.
+
+RAII binds resource lifetime to object lifetime. For example, an object holding a lock releases it when its destructor runs. An explicit closing/completion operation may still be needed if the result of closing must be reported. C++ is not inherently slow, nor are all abstractions free: inspect generated code and measure on the actual target. Avoid assuming an MCU supports exceptions, RTTI, iostream or unbounded heap allocation.
+
+### 11.1 Values, references, pointers and const correctness
+
+C++ uses the same fundamental need for valid storage and object lifetime as C. A value parameter receives its own object (subject to the language's copy/move/elision rules); a reference parameter aliases an existing object. A reference is normally non-null and cannot be reseated, but it still must refer to an object whose lifetime has not ended. A pointer may represent absence with nullptr and can be reseated.
+
+| Declaration | Contract |
+| --- | --- |
+| T value | Own a value; may copy or move at the call boundary |
+| T& value | Borrow a mutable object for the call |
+| const T& value | Borrow without mutating through this reference |
+| T* value | Borrow a possibly absent mutable object, unless contract says otherwise |
+| const T* value | Pointer to a value treated as read-only through this pointer |
+| T* const value | Pointer itself cannot be reseated |
+
+Prefer passing small arithmetic types by value, potentially large read-only objects by const reference, and a mutable reference when mutation is required. A reference-to-const does not guarantee that the underlying object is immutable or synchronized; another alias may modify it. A temporary bound to a local const reference can have its lifetime extended in specific contexts, but returning a reference to a local object is still invalid.
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+
+void calibrate(std::int32_t& sample) {
+    // This demonstration uses a known safe range.
+    sample += 2;
+}
+std::int32_t corrected(std::int32_t sample) {
+    return sample + 2;
+}
+int main() {
+    std::int32_t reading = 8;
+    const auto copy = corrected(reading);
+    calibrate(reading);
+    std::printf("%ld %ld\n", static_cast<long>(copy),
+                static_cast<long>(reading));
+}
+```
+
+Both printed values are 10, but only calibrate modifies reading itself. No general overflow guarantee is implied by the simplistic demonstration. A real calibration API needs specified input/output bounds and possibly saturation.
+
+### 11.2 Classes, invariants and the rule of zero
+
+A class can enforce its representation invariant by controlling modification through public member functions. A fixed-capacity batch should never have count greater than capacity, and reading beyond count should report absence even when allocated storage exists. Private storage helps prevent callers accidentally incrementing count independently.
+
+A constructor establishes the initial state; a destructor ends object lifetime and releases owned resources. Default copy/move/destruction works well for objects that contain standard-library value types and resource handles. Prefer the rule of zero: let those members manage their own resources rather than hand-writing five special member functions. Do not blindly copy an object with raw owning handles, a hardware lock or an exclusive session.
+
+Copying means creating an equivalent separate value according to the type's contract. Moving may transfer resources; std::move itself is a cast that allows move-aware overloads, not an operation that physically copies or moves by itself. A moved-from standard-library object is usually valid but in an unspecified state (unless its type specifies otherwise). Do not assume it is empty. Use the destination, or assign a fresh value to the source.
+
+| Abstraction | Memory ownership | Target considerations |
+| --- | --- | --- |
+| std::array<T,N> | Fixed-size value storage | Capacity known at compile time; stack/static placement still matters |
+| std::vector<T> | Allocating dynamic sequence | Growth may allocate and invalidate views; reserve is not resize |
+| std::unique_ptr<T> | Exclusive owning pointer | Allocating is optional but typical creation uses heap; custom deleters possible |
+| std::shared_ptr<T> | Reference-counted ownership | Counter/storage overhead; cycles; last release timing |
+| std::optional<T> | Optional contained value | Distinguishes absence from valid numeric zero |
+| std::span<T> (C++20) | Non-owning contiguous view | Does not extend lifetime or allocate elements |
+
+For example, a vector of uint16_t with reserve(16) but no push_back still has size zero. Index 0 is not valid until an element exists. std::array<T,N> has N elements immediately. A non-owning view can dangle after a vector reallocates, a function returns its local array, or its owner is destroyed. std::span in C++20 carries length but its ordinary indexing still requires an in-range index. In C++17 use a project-approved view abstraction or explicit pointer/length pairs with checked construction and use.
+
+### 11.3 RAII and explicit error policy
+
+Resource Acquisition Is Initialization binds acquire/release responsibilities to object lifetime. This is useful even in software that deliberately disables exceptions: normal returns, including early error returns, still destroy constructed automatic objects. A failing acquire must not be mistaken for ownership.
+
+```mermaid
+flowchart TD
+    A["Enter scope and attempt acquisition"] --> B{"Acquired?"}
+    B -->|No| C["Report failure; guard owns nothing"]
+    B -->|Yes| D["Use resource"]
+    D --> E{"Operation succeeded?"}
+    E -->|No| F["Return error"]
+    E -->|Yes| G["Return success"]
+    F --> H["Guard destructor releases once"]
+    G --> H
+    C --> I["No release by this guard"]
+```
+
+The guard is not a mutex and does not automatically establish thread safety. It only encodes the resource's ownership contract. Destruction must not throw, and if a close operation has reportable errors, expose an explicit completion API in addition to best-effort cleanup. Avoid global initialization order dependencies and long blocking operations in destructors on constrained targets.
+
+### 11.4 Compile-time abstractions
+
+A function template or class template is a family of definitions parameterized by types or values. The compiler instantiates the specializations used. A template class Batch<T,Capacity> can hold typed values with capacity known at compile time, and static_assert can reject zero capacity or unsupported element types. A constexpr function can be evaluated at compile time when called in a constant-expression context; merely labeling it constexpr does not guarantee that every call happens at compile time. enum class keeps enumerator names scoped and prevents many accidental integer conversions. [[nodiscard]] can warn that a returned status is ignored; callers still need a real error-handling path.
+
+```cpp
+#include <cstddef>
+#include <cstdint>
+enum class Status : std::uint8_t { ok, busy, invalid };
+constexpr std::size_t bytes_for_u16(std::size_t count) {
+    return count * sizeof(std::uint16_t);
+}
+static_assert(bytes_for_u16(16) == 16 * sizeof(std::uint16_t));
+int main() {
+    const Status result = Status::ok;
+    return result == Status::ok ? 0 : 1;
+}
+```
+
+The byte-count example intentionally uses a small compile-time count; for runtime counts, check multiplication against SIZE_MAX before computing the allocation size. Template code can increase flash due to multiple instantiations. Inspect the link map and measured resource use rather than treating all templates as free or expensive by definition.
+
+### 11.5 Checked host example: bounded staging and exclusive resource lifetime
+
+[modern_cpp.cpp](ESE_Core/examples/modern_cpp.cpp) is a standalone C++17 laboratory. It contains a small fixed-capacity batch that rejects overflow rather than overwriting, returns optional values, and keeps size private. A separate mock-session guard acquires a resource, releases it on both success and early failure, and does not release a resource it could not acquire. It deliberately deletes copy/move operations for the exclusive guard.
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Wpedantic -Wconversion -Werror -O0 -g ESE_Core/examples/modern_cpp.cpp -o /tmp/modern_cpp
+/tmp/modern_cpp
+c++ -std=c++17 -Wall -Wextra -Wpedantic -Wconversion -Werror -O2 -DNDEBUG ESE_Core/examples/modern_cpp.cpp -o /tmp/modern_cpp
+/tmp/modern_cpp
+```
+
+The checks run even with NDEBUG. Builds and executions previously passed GCC 14.2 debug, optimized and optimized with -fno-exceptions -fno-rtti. The latter two flags are compiler-specific and illustrative, not a universal embedded C++ configuration. No real bus operation, ISR, timing, or target allocation measurement was performed. The mock is single-threaded. Clearing a batch resets its logical length and does not securely erase the stored bytes.
+
+### 11.6 C++ integration and practical trade-offs
+
+C libraries can be called from C++ using the declarations in their headers, commonly guarded by extern "C" when compiled as C++. This specifies language linkage; it does not make arbitrary C++ object layout safe for transmission or interoperable with C. Do not pass STL objects across an ABI boundary without a defined toolchain/ABI contract. For a binary protocol, serialize fields explicitly rather than transmitting raw object representation with padding and machine-dependent ordering.
+
+Virtual dispatch provides runtime polymorphism; templates provide compile-time polymorphism. A virtual member call may be indirect, and virtual objects may have extra per-object storage. Exact code size, object layout, timing and devirtualization depend on the implementation. A template can reduce runtime dispatch but produce larger code through specializations. For single-purpose firmware, start with simple static composition; introduce abstraction when it improves testability or genuinely represents a variable implementation.
+
+A target policy might permit bounded allocation only during initialization, prohibit exceptions, and require status codes at driver boundaries. Other targets allow these features. Neither policy follows automatically from choosing C++. Write down your intended restrictions, compile using the actual cross-toolchain, inspect size/map output, and measure worst-case execution and stack use. A host test cannot establish any of those target results.
+
+**Exercises:** (1) trace what occurs when a third append fills a three-element batch and a fourth is attempted; size remains three and the fourth is rejected. (2) Explain why optional<uint16_t> distinguishes missing from the valid value zero. (3) Trace an early return with the mock guard: one acquisition and one release. (4) Why delete guard copy? Copying an exclusive owner could release the same resource twice. (5) Design a separately tested interface for a read-only sample view; write a test for an empty view and document caller lifetime obligations.
+
+Further reading: [ISO C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines) for resource management, interfaces and ownership; [WG21 C++ working draft N4971](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2023/n4971.pdf) for the language/library specification vocabulary. The latter is a historical working draft, not a substitute for your exact target compiler's supported standard.
+
+## 12. Rolling statistics and firmware interfaces
+
+A fixed array stores a finite number of samples. A rolling window retains the most recent N samples and deliberately evicts the oldest when full. A FIFO instead represents events not yet consumed; full means reject, block, or apply a defined loss policy. The difference is a requirement, not an implementation detail.
+
+Capacity three, rolling overwrite model:
+
+| Insert | Physical slots | Next write index | Count | Oldest → newest | Sum |
+| ---: | --- | ---: | ---: | --- | ---: |
+| 10 | 10,-,- | 1 | 1 | 10 | 10 |
+| 20 | 10,20,- | 2 | 2 | 10,20 | 30 |
+| 30 | 10,20,30 | 0 | 3 | 10,20,30 | 60 |
+| 40 | 40,20,30 | 1 | 3 | 20,30,40 | 90 |
+| 50 | 40,50,30 | 2 | 3 | 30,40,50 | 120 |
+
+An O(N) model recomputes the sum using the latest N values. An O(1) model tracks a running total. If full, subtract the oldest value before adding the new one; update the write position modulo N. Maintain count <= N and write_index < N. Check an invalid sample before altering any field. The accumulator must represent the maximum total and its intermediate arithmetic.
+
+**Your portfolio exercise (do not read a solution first):**
+
+- Milestone A: process five samples in an array; test count validation.
+- Milestone B: separate parsing, statistics and presentation, and implement host tests.
+- Milestone C: retain the latest ten samples, validate inputs, verify wraparound and the running sum against a reference that rescans the latest ten.
+- Milestone D: create a mock acquisition interface, record sample timestamps, and simulate an unavailable sensor.
+- Milestone E: when hardware becomes available, connect a documented sensor and verify electrical and timing properties separately.
+
+This reference exercise is single-threaded. An ISR/task or multiple-producer implementation requires appropriate synchronization, ownership, publication ordering and bounded operations. Do not label a normal rolling buffer lock-free without demonstrating the actual concurrency contract.
+
+## 13. Engineering comprehension review
+
+Before starting the next workbook, explain the design in your own words: why the conversion to floating point occurs before division; why sizeof cannot recover an array parameter's length; why a boundary test must preserve the output after failure; and why a FIFO differs from a rolling window. Draw the memory and data flow, and rerun the test that demonstrates each claim. Record your own design decisions and limitations in Git.
+
+## 14. Sources and learning checklist
+
+- [MIT 6.087 Practical Programming in C](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/): hands-on programming, pointers, memory, and tools; [course calendar](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/pages/calendar/) maps the lesson sequence. Use current tool documentation for new compiler behavior.
+- [WG14 N1570 public C11 committee draft](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf): language concepts, expressions, arrays, storage duration and standard library. This is not the text of C17.
+- [SEI CERT C Coding Standard](https://wiki.sei.cmu.edu/confluence/display/c/SEI+CERT+C+Coding+Standard): safe integer, pointer and error handling guidance; [CERT INT04-C](https://wiki.sei.cmu.edu/confluence/spaces/flyingpdf/pdfpageexport.action?pageId=87152245#page=1) addresses limits on untrusted integer values.
+- [CMake tutorial](https://cmake.org/cmake/help/latest/guide/tutorial/index.html), [LLDB tutorial](https://lldb.llvm.org/use/tutorial.html), [AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html), [UBSan](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html): consult the version applicable to the actual toolchain.
+- [MIT 6.004 Computation Structures](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/): logic and computer structure.
+- [Valvano and Yerraballi, Introduction to Embedded Systems](https://users.ece.utexas.edu/~valvano/Volume1/E-Book/): microcontrollers, I/O and sampling.
+- [OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/): virtualization, concurrency and persistence.
+- [Open Data Structures](https://opendatastructures.org/): data organization and complexity.
+- [Git documentation](https://git-scm.com/doc) and [Pro Git: recording changes](https://git-scm.com/book/en/v2/Git-Basics-Recording-Changes-to-the-Repository): version control, staging and review.
+- [C++ Core Guidelines](https://github.com/isocpp/CppCoreGuidelines): interfaces, RAII, ownership and resource management.
+- [Mermaid flowchart syntax](https://mermaid.js.org/syntax/flowchart.html): diagrams use descriptive non-reserved class identifiers.
+
+Checkpoints:
+
+- [ ] Build and debug a program in CLion without copying full solutions.
+- [ ] Explain units, address versus contents, and numerical capacity.
+- [ ] Validate all array lengths and denominators.
+- [ ] Trace a pointer using a diagram; explain lifetime and ownership.
+- [ ] Test an independently written module on valid and invalid cases.
+- [ ] Build and run tests using CMake and at least two configurations.
+- [ ] Make clear Git commits with test evidence.
+- [ ] Explain and test the next rolling-buffer design independently.
+
+The linked C17 statistics example has previously passed host debug, optimized and sanitizer testing. The new illustrative snippets are subject to the stated assumptions; host tests do not validate hardware. Keep a record of any additional tests you personally execute, including compiler version and configuration.

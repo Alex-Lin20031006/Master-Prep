@@ -1,214 +1,345 @@
-# Computer Architecture｜計算機架構
+# Computer Organization, Architecture, and Embedded Systems
 
-## 入門導讀｜把「做得出來」變成「做得有效率」
+> **Purpose:** Understand how source code becomes processor activity, how processors move data, and how to choose and evaluate an architecture for a real embedded product. This workbook integrates the former Computer Organization and Design, Computer Architecture and Embedded Systems Architecture notebooks. Start with Parts I–II before committing to hardware or performance claims. For CU Boulder ECEN 5803 preparation, see the [ECEN catalog](https://catalog.colorado.edu/courses-a-z/ecen/); this is preparation, not a claim to reproduce any semester's full syllabus.
 
-[計算機組織](Computer_Organization_and_Design.md)說明元件怎麼運作；本篇比較設計選擇的代價。架構沒有一個對所有用途都最快的答案：手機、資料中心與控制器的功耗、延遲和成本目標不同。
+[Back to the study roadmap](README.md) | [C programming](C_Programming_and_Debugging.md) | [Embedded system design](ESE_Core/01_Embedded_System_Design.md) | [Verification](ESE_Core/09_Verification_and_Reliability.md)
 
-| 名詞 | 第一次讀時怎麼理解 | 後續章節 |
+## Learning route
+
+| Stage | What to learn | Evidence of understanding |
 | --- | --- | --- |
-| Workload 工作負載 | 實際要執行的程式與輸入 | 效能衡量 |
-| Cycle 時脈週期 | 處理器內部節奏的一次 | CPU time |
-| CPI | 平均每條指令占多少週期 | CPU time |
-| Bottleneck 瓶頸 | 限制整體速度的部分 | Amdahl |
-| Pipeline 管線 | 把操作分段，讓不同工作占用不同段 | 管線 |
-| Cache line 快取列 | cache 搬移與管理的一個資料區塊 | 快取 |
-| Hit / miss | 所需資料在／不在該層快取 | AMAT |
-| Virtual memory 虛擬記憶體 | 把程式位址映射到實體資源的機制 | TLB |
-| TLB | 快取位址轉換結果的小型結構 | 位址轉換 |
-| Coherence 一致性 | 協調不同 cache 對同一位置的副本 | 多核心 |
-| Consistency 記憶體一致性模型 | 規定多個記憶體操作可被觀察到的順序 | 多核心 |
-| SIMD | 一個指令對多個資料元素做相同操作 | 向量與 GPU |
+| I. Representation and organization | Bits, logic, ISA, calling conventions, datapath, I/O | Trace an array sum from C to register values |
+| II. Architecture and performance | CPI, pipelining, cache, VM, parallel execution | Calculate speedup and simulate cache traces |
+| III. Embedded integration | MCU boot, memory layout, interrupts, DMA, budgets, accelerators | Build a documented architecture for a wearable logger |
+| IV. Lab and review | Reproduce examples, measure cautiously, solve problems | A testable report with baseline and limitations |
 
-### 用數字看懂速度，而不是只看 GHz
+A good starting mental model: a processor is not a C interpreter. The compiler translates your source into operations the instruction set exposes. The processor implements these with state, arithmetic circuits, memory and timing. A compiler, linker, runtime, operating system and device can all affect behavior. GHz is just one input to a performance model.
 
-假設一段程式執行 1000 條指令，平均 CPI=2，總共需要 2000 cycles。若頻率是每秒 100 萬 cycles，時間為 0.002 s。頻率加倍而其他條件完全不變，才會減半。若新版程式指令較少但 cache miss 很多，CPI 可能增加，結果未必更快。
+```mermaid
+flowchart LR
+    SRC["C source"] --> CC["Compiler"]
+    CC --> ASM["Assembly and object code"]
+    ASM --> LINK["Linker"]
+    LINK --> IMG["Executable or firmware image"]
+    IMG --> CPU["CPU instructions, registers, and control"]
+    CPU <--> MEM["Memory hierarchy"]
+    CPU <--> IO["Peripherals and I/O"]
+    CPU --> OBS["Measure time, energy, and correctness"]
+```
 
-> [!NOTE]
-> **Latency** 問一份餐多久做好，**throughput** 問每分鐘做幾份。分工流水線可能每分鐘完成更多份，卻不會把單份必經的所有工序時間消除。
+## Part I — Computer organization
+
+<a id="org-01"></a>
+<a id="arch-01"></a>
+
+### 1. Four layers of machine design
+
+| Layer | Question | Example |
+| --- | --- | --- |
+| Instruction set architecture (ISA) | What operations and architectural state are visible to software? | RV32I instructions, registers and exceptions |
+| Microarchitecture | How is the ISA implemented? | Pipeline depth, execution units, branch prediction |
+| Memory architecture | How are instructions and data supplied? | SRAM, cache, DRAM, TLB |
+| System architecture | How do processors and devices cooperate? | DMA, multicore, buses, power domains |
+
+A CPU is a processor core or processor; an MCU is a microcontroller with a processor and integrated memory/peripherals. An SoC integrates multiple system components, potentially including a CPU, GPU, memory controllers and many peripherals. These terms overlap in product marketing; consult the actual block diagram.
+
+RISC does not mean every instruction takes one cycle. CISC does not automatically mean slower. Identical ISAs can have very different internal execution hardware; identical C source can produce different dynamic instruction counts on different targets.
+
+**Warm-up:** To add 7 and 5, place values into registers, select an arithmetic operation, compute 12, then save the result. This requires no disk or network. The processor still needs instructions, temporary state and a clock or other sequencing mechanism.
+
+<a id="org-02"></a>
+
+### 2. Representation: bits, integers, addresses and floating point
+
+Bits themselves are not signed or unsigned. Instructions and language types determine interpretation.
+
+| Representation | n-bit range | 8-bit example |
+| --- | --- | --- |
+| Unsigned | 0 through 2^n − 1 | 0 through 255 |
+| Two's complement | −2^(n−1) through 2^(n−1) − 1 | −128 through 127 |
+
+For two's complement, the most significant bit has negative positional weight. In mathematical notation:
+
+$$x=-b_{n-1}2^{n-1}+\sum_{i=0}^{n-2}b_i2^i$$
+
+**O1. Encode −18 in eight bits.** +18 is `00010010`. Complement each bit to get `11101101`, then add one to get `11101110`. The weights give −128+64+32+8+4+2 = −18. Sign-extend to 16 bits as `11111111 11101110`; zero extension instead gives +238. The same bytes can represent different values in different contexts.
+
+| Addition in 8 bits | Low result | Interpretation |
+| --- | --- | --- |
+| Unsigned 255 + 1 | 0x00, carry out | Modulo 256 unsigned result 0 |
+| Signed 100 + 60 | 0xA0, no carry out | Mathematical 160 is out of range; low bits decode as −96 |
+| Signed −1 + 1 | 0x00, carry out | Correct mathematical result 0, no signed overflow |
+
+**Carry and signed overflow are different.** In fixed-width two's-complement hardware, equal-sign operands producing an opposite-sign result indicate signed overflow. C signed arithmetic outside its representable range has undefined behavior; do not rely on a particular wraparound. Unsigned operations have modular semantics, subject to the usual integer promotions.
+
+Sensor application: the bytes 0xEE, 0xFF can represent signed −18 in a little-endian 16-bit field. If the sensor's format is signed, treating the same field as an unsigned integer yields 65518.
+
+#### 2.1 Addressing, alignment and endianness
+
+Assume byte-addressed memory and a four-byte element at array index i. Its byte address is base+4i. A pointer conveys a C element type, so C pointer arithmetic already incorporates its size. Assembly byte offsets do not.
+
+Store 0x12345678 starting at 0x1000:
+
+| Address | Little endian | Big endian |
+| --- | --- | --- |
+| 0x1000 | 78 | 12 |
+| 0x1001 | 56 | 34 |
+| 0x1002 | 34 | 56 |
+| 0x1003 | 12 | 78 |
+
+Endianness changes the order of bytes in a multi-byte object, not the bits within a byte. Four-byte natural alignment means an address divisible by four. Misaligned access behavior depends on the ISA, execution environment, and address type; an unaligned C pointer cast can be invalid even if the processor can load unaligned data.
+
+**O13. Cross-layer example.** A little-endian uint16_t array starts at 0x2000 and holds 0x1234, 0x5678. Bytes at 0x2000–0x2003 are 34 12 78 56. Element 1 is at 0x2002. If x10 holds the base, RV32I `lhu x11, 2(x10)` yields 0x00005678. A byte load reads a different amount. Element 2 would begin at 0x2004, but it is only legal to read if the array actually contains it.
+
+**Lab 1 — inspect the representation safely.** Save as inspect_bits.c; assumes eight-bit bytes and availability of uint32_t.
+
+```c
+#include <inttypes.h>
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+
+int main(void) {
+    _Static_assert(CHAR_BIT == 8, "Requires 8-bit bytes");
+    uint32_t value = UINT32_C(0x12345678);
+    const unsigned char *bytes = (const unsigned char *)&value;
+    for (size_t i = 0; i < sizeof(value); ++i) {
+        printf("%02x%s", (unsigned int)bytes[i],
+               i + 1 == sizeof(value) ? "\n" : " ");
+    }
+    uint32_t flags = 0;
+    flags |= UINT32_C(1) << 3;
+    printf("set bit 3: %" PRIu32 "\n", flags);
+    flags &= ~(UINT32_C(1) << 3);
+    printf("clear bit 3: %" PRIu32 "\n", flags);
+    return 0;
+}
+```
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror inspect_bits.c -o inspect_bits
+./inspect_bits
+```
+
+Expected on little endian: 78 56 34 12; then 8 and 0 in the labeled outputs. Big endian reverses the first line. Character-type access to object representation avoids an incompatible typed-pointer alias. A bit mask changes logical bits independently of byte order. When defining a wire protocol, encode bytes explicitly instead of transmitting a C struct with unspecified padding.
+
+#### 2.2 Fixed point and IEEE 754 binary32
+
+Fixed-point representation combines an integer with a documented scale. Raw 2534 at 0.01 degrees per count gives 25.34 °C. It makes resolution controllable; the programmer must budget range, rounding, intermediate width and saturation or rejection.
+
+For IEEE binary32, s is one sign bit, E is an eight-bit exponent and F is a 23-bit fraction. Normal values are
+
+$$(-1)^s(1+F/2^{23})2^{E-127},\qquad 1\le E\le254.$$
+
+| E | F | Meaning |
+| --- | --- | --- |
+| 0 | 0 | Signed zero |
+| 0 | Nonzero | Subnormal: (−1)^s (F/2^23) 2^−126 |
+| 1–254 | Any | Normal |
+| 255 | 0 | Signed infinity |
+| 255 | Nonzero | NaN |
+
+**O2. Encode 13.25.** 13.25 = 1101.01₂ = 1.10101₂ × 2³. Sign=0; biased exponent=130=10000010; fraction=10101000000000000000000. Hex word 0x41540000. Do not confuse the word with its byte order. Decimal 0.1 is generally not exact in binary floating point. Use tolerances derived from the problem, not an arbitrary universal epsilon. C float is not required by every implementation to use binary32.
+
+**New application:** A milli-g accelerometer uses a signed 16-bit count. Adding 128 maximal positive samples requires 4,194,176; a signed 16-bit sum is too narrow. A signed 32-bit accumulator covers this bound including 128 × −32768 = −4,194,304. Define rounding for averages; integer division truncates toward zero in C. Fixed-point arithmetic saves a floating representation only when scale and range are appropriate.
+
+<a id="org-03"></a>
+
+### 3. Logic, registers and timing
+
+| Component | Type | Purpose |
+| --- | --- | --- |
+| Adder | Combinational | Add current inputs |
+| Multiplexer | Combinational | Select an input |
+| Decoder | Combinational | Decode a binary selector |
+| Register | Sequential | Save data at an appropriate timing event |
+| Finite-state machine | Sequential system | Choose output and next state from state/input |
+
+A full adder receives A, B and carry-in.
+
+$$Sum=A\oplus B\oplus C_{in},\quad C_{out}=AB+C_{in}(A\oplus B)$$
+
+Here + means Boolean OR and juxtaposition means AND. A=1, B=0, carry-in=1 yields sum=0 and carry-out=1, binary 10. A ripple-carry adder chains these; carry propagation limits speed. Other adders reduce this delay using additional hardware.
+
+```mermaid
+flowchart LR
+    CLK["Clock"] -.-> R1["Launching register"]
+    CLK -.-> R2["Capturing register"]
+    R1 --> L["Combinational logic"]
+    L --> R2
+```
+
+Simplified register-to-register setup constraint (ignoring additional uncertainty):
+
+$$T_{clk}\ge t_{clk\to Q}+t_{logic,max}+t_{setup}$$
+
+**O3.** clk-to-Q=30 ps, logic max=180 ps, setup=40 ps. Minimum modeled period=250 ps; ideal upper frequency=4 GHz. Actual design also checks minimum delay/hold, skew, uncertainty, process/voltage/temperature corners and legal clocks. Changing a frequency setting cannot make a failing physical path magically meet timing.
+
+For gate simplification, state machines and RTL practice, read [Logic design](Logic_Design.md).
+
+<a id="org-04"></a>
+
+### 4. ISA and RV32I instructions
+
+We use RV32I as a transparent teaching ISA. It is not the native Arm ISA on the Mac M2 or Raspberry Pi 3.
+
+RV32I provides thirty-two 32-bit integer registers x0–x31. Reading x0 returns zero, writes to it are discarded. The program counter (PC) identifies the instruction. In base RV32I without compressed instructions, ordinary sequential instructions advance the PC by four bytes. Multiplication and division instructions are in the M extension, not base RV32I.
+
+| Instruction | Effect |
+| --- | --- |
+| add x5, x6, x7 | x5 receives the low 32 bits of x6+x7 |
+| addi x5, x6, -3 | x5 receives x6−3, modulo 2³² |
+| lw x5, 8(x6) | Load a 32-bit value at x6+8 |
+| sw x5, 8(x6) | Store low 32 bits of x5 at x6+8 |
+| beq x5, x6, label | Change PC to target if values equal |
+| jal x1, label | Save return PC and jump |
+| lhu x5, 2(x6) | Load an unsigned 16-bit value, zero extending |
+| lh x5, 2(x6) | Load a signed 16-bit value, sign extending |
+
+**O4. Encode addi x5, x0, 13.**
+
+| Bit positions | Field | Bits |
+| --- | --- | --- |
+| 31:20 | imm | 000000001101 |
+| 19:15 | rs1 | 00000 |
+| 14:12 | funct3 | 000 |
+| 11:7 | rd | 00101 |
+| 6:0 | opcode | 0010011 |
+
+(13 << 20) OR (5 << 7) OR 0x13 = 0x00D00293. Little-endian memory holds 93 02 D0 00. The machine code is a word, not a text character sequence. Source: [RV32I v2.1 specification (20240411)](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html).
+
+#### 4.1 ISA versus ABI
+
+An application binary interface specifies how compiled modules cooperate: calling convention, preserved registers, alignment, object format and other target-specific agreements. RISC-V standard integer conventions use a0–a7 for arguments, a0/a1 for return values, ra=x1 and sp=x2. Caller-saved values may be destroyed by a call; callee-saved values must be restored by a function that modifies them. The standard ABI's stack alignment is typically 16 bytes (check ABI variants). Arm uses different conventions.
+
+<a id="org-05"></a>
+
+### 5. From a C array loop to instructions
+
+Assume a[i] += 3 for a valid four-byte element, base 0x1000, i=2, old value 7. Compute 0x1008, load 7, add 3, store 10. Three separate operations do not make one atomic read-modify-write for threads.
+
+**O5. Unsigned array sum.** This RISC-V assembly function receives base in a0 and element count in a1, returns modulo 2³² sum in a0. Input storage is valid and aligned, and the address progression does not wrap.
+
+```asm
+.text
+.globl sum_u32
+sum_u32:
+    addi t0, x0, 0
+loop:
+    beq  a1, x0, done
+    lw   t1, 0(a0)
+    add  t0, t0, t1
+    addi a0, a0, 4
+    addi a1, a1, -1
+    jal  x0, loop
+done:
+    addi a0, t0, 0
+    jalr x0, 0(ra)
+```
+
+| Completed elements | t0 | a1 | a0 before return |
+| --- | --- | --- | --- |
+| 0 | 0 | 3 | base |
+| 1 | 4 | 2 | base+4 |
+| 2 | 11 | 1 | base+8 |
+| 3 | 20 | 0 | base+12 |
+
+The zero-element path returns zero without reading memory. This leaf function calls no other function and uses caller-saved temporary registers, so it needs no stack frame. A non-leaf function must preserve its incoming return address if another call overwrites it; if it modifies callee-saved registers, it must restore them. Recursion can exhaust a thread's stack even when physical memory remains.
+
+**New lab:** Compare these stages with your own C sensor mean. Compile a leaf function to assembly on the Mac using `cc -S -O0 example.c` and `cc -S -O2 example.c`. Keep outputs separate and identify loads, additions, branches, and return. Native output is Arm; do not compare register names literally to RISC-V. Explain removed loop overhead or unrolling without assuming the optimized sequence is always faster. For the RISC-V function, use an RV32I assembler/emulator configured for the expected ISA/ABI; the fragment is not a complete standalone firmware or Linux executable.
+
+<a id="org-06"></a>
+
+### 6. Datapath and control
 
 ```mermaid
 flowchart TD
- A[程式總時間] --> B[計算時間]
- A --> C[等待與搬移]
- B --> D[指令數與每指令成本]
- C --> E[記憶體與 I/O]
- D --> F[局部改善]
- E --> F
- F --> G[重新量測整體]
+    PC["Program counter"] --> IR["Instruction fetch"]
+    IR --> DEC["Decode and control"]
+    DEC --> RF["Register file"]
+    DEC --> IMM["Immediate generator"]
+    RF --> ALU["Arithmetic/logic unit"]
+    IMM --> ALU
+    ALU --> DM["Data memory"]
+    ALU --> WB["Writeback selection"]
+    DM --> WB
+    WB --> RF
+    DEC --> NPC["Next-PC selection"]
+    NPC --> PC
 ```
 
-### 第二輪才進入的進階詞
+This diagram omits many control wires, memory interfaces and timing registers. For lw x5,8(x6), decode selects a load, register file reads x6, immediate generator creates signed byte offset 8, ALU forms address, memory returns the value, and write-back selects memory data for x5.
 
-**亂序執行 out-of-order execution**：內部允許已備妥的操作先做，仍須維持架構規定的結果。**推測 speculation**：先猜可能的路徑做事，猜錯要撤銷相關效果。**register renaming**：用實體暫存器分開本來只是名字衝突的資料版本，不會消除真正的資料相依。先理解一條指令如何執行，再讀這些機制。
+| Instruction | RegWrite | ALU input 2 | MemRead | MemWrite | Writeback | Next PC |
+| --- | --- | --- | --- | --- | --- | --- |
+| add | 1 | rs2 | 0 | 0 | ALU | PC+4 |
+| addi | 1 | imm | 0 | 0 | ALU | PC+4 |
+| lw | 1 | imm | 1 | 0 | Memory | PC+4 |
+| sw | 0 | imm | 0 | 1 | Unused | PC+4 |
+| beq | 0 | rs2 | 0 | 0 | Unused | Target if equal |
 
-**暖身與答案：** 程式只有一半時間能被加速，即使那一半變成零時間，最多加速多少？原時間 1 仍剩 0.5，因此最多 2 倍。這就是後面 Amdahl 定律的直覺。
+These are invented teaching-model signals, not ISA-required port names. A separate branch-target adder is assumed. If sw accidentally enables RegWrite, it can corrupt an architectural register even though address arithmetic and bus activity look correct.
 
-
-> **定位：理解 CPU、記憶體與平行系統的設計取捨。** 建議先讀 [Computer Organization and Design](Computer_Organization_and_Design.md)，再用本篇學習如何評估效能。
-> 
-> 資料查核日期：**2026-09-27**。本篇採繁體中文與英文術語。數值皆為明示假設的教學例題，除特別標示的公開教材原例外，不是商用 CPU 的測試結果或某本付費教科書的官方解答。
-
-[回到 README](README.md)
-
-## 目錄
-
-1. [架構研究什麼](#arch-01)
-2. [效能衡量與 CPU time](#arch-02)
-3. [Amdahl 定律與平行化](#arch-03)
-4. [管線、分支預測與亂序執行](#arch-04)
-5. [快取效能與記憶體階層](#arch-05)
-6. [虛擬記憶體與 TLB](#arch-06)
-7. [多核心、coherence 與 consistency](#arch-07)
-8. [SIMD、GPU 與 Roofline](#arch-08)
-9. [通用系統的架構應用](#arch-09)
-10. [動手實驗與綜合練習](#arch-10)
-11. [教材閱讀路線與查核來源](#arch-11)
-
-<a id="arch-01"></a>
-
-## 1. 架構研究什麼？
-
-Architecture 經常同時包含「軟體可見的機器規則」與「如何設計更有效率的系統」。本篇將層次分清楚：[A1]
-
-| 層次 | 核心問題 | 例子 |
-| --- | --- | --- |
-| ISA | 程式可要求硬體做什麼？ | 指令、暫存器、例外與記憶體模型 |
-| Microarchitecture | 如何實作 ISA？ | Pipeline、execution units、branch predictor |
-| Memory system | 如何供應指令與資料？ | Cache、DRAM、TLB |
-| System architecture | 多個運算與 I/O 元件如何合作？ | Multicore、GPU、DMA、interconnect |
-
-**重要區分：** 同樣支援某個 ISA，不表示每條指令執行時間相同。RISC 也不等於每條指令必定一個 cycle；CISC 也不必然較慢。要比較具體工作負載、實作與工具鏈。
-
-### 學習順序
-
-| 層級 | 本篇章節 | 應能回答 |
-| --- | --- | --- |
-| 入門 | §1–3 | GHz、CPI、speedup 各代表什麼？ |
-| 核心 | §4–6 | 管線與 cache 如何改善速度？何時無效？ |
-| 進階概覽 | §7–8 | 多核心為何不線性加速？GPU 何時合適？ |
-| 應用 | §9–10 | 如何比較不同工作負載的效能？ |
-
-<a id="arch-02"></a>
-
-## 2. 效能衡量與 CPU time
-
-### 2.1 先定義你要改善的指標
-
-| 指標 | 意義 | 生活／工程例子 |
-| --- | --- | --- |
-| Latency | 一件工作從開始到完成的時間 | 按快門後多久得到處理好的照片 |
-| Throughput | 每單位時間完成的工作量 | 每秒處理幾張照片 |
-| CPU time | CPU 為該工作執行所花的時間 | 運算本身的成本 |
-| Wall-clock time | 實際經過的時間 | 使用者等待，含 I/O 與排程 |
-
-這些指標不能互換。批次處理可增加每秒完成量，卻可能讓第一件工作的等待變久。多執行緒程式各執行緒 CPU time 的總和也可能超過 wall-clock time。
-
-### 2.2 CPU performance equation
-
-假設用固定或適當等效的 clock rate 描述該段執行：
-
-$$T_{CPU}=IC\times CPI\times T_{cycle}=\frac{IC\times CPI}{f}$$
-
-- IC（instruction count）是**動態執行**的指令數，不是原始碼行數或執行檔指令總數。
-- CPI 是每條指令平均 cycles，需對該工作負載計算。
-- f 的單位是 cycles/second。1 GHz = $10^9$ cycles/s。
-- Superscalar CPU 的平均 CPI 可以小於 1。[A2]
-
-**教科書型例題 A1：比較兩台 CPU。** 同一工作在兩者均執行 $10^9$ 條指令：
-
-| 系統 | Clock | CPI | CPU time |
-| --- | --- | --- | --- |
-| A | 2 GHz | 1.2 | $10^9\times1.2/(2\times10^9)=0.60$ s |
-| B | 3 GHz | 2.0 | $10^9\times2/(3\times10^9)=0.667$ s |
-
-A 的時脈較低卻較快。A 相對 B 的 speedup = $T_B/T_A\approx1.11$。若 compiler／ISA 改變 IC，就必須重新計算，不能沿用相同 IC。
-
-### 2.3 Weighted CPI
-
-若指令類別 i 的動態比例是 $p_i$、CPI 是 $c_i$：
-
-$$CPI_{avg}=\sum_i p_i c_i,\qquad \sum_i p_i=1$$
-
-**教科書型例題 A2：** 算術 50%×1、load/store 30%×2、branch 20%×3，得到 CPI=**1.7**。若只把 load/store 降至 1.5，新的 CPI=**1.55**；同 IC、同 clock 下 speedup=1.7/1.55≈**1.097×**。
-
-注意這裡是各類別的**平均成本**。真實管線中 stall 可能重疊，不能把所有 penalty 都不加判斷地相加。[A2]
-
-### 2.4 一份可信的 benchmark 記錄
-
-至少記錄輸入規模、正確性、CPU／OS、compiler 與 flags、執行次數、時間指標。若比較平行程式，要同時保留直接的 serial baseline 與平行版單執行緒結果，才能看出平行框架自身的 overhead。[A3]
-
-本倉庫沒有宣稱任何特定硬體的 benchmark 分數。後面的數字是題目參數。
-
-<a id="arch-03"></a>
-
-## 3. Amdahl 定律與平行化
-
-### 3.1 從時間分解推導
-
-原始總時間正規化為 1；其中比例 p 可加速 s 倍，其餘不變：
-
-$$T_{new}/T_{old}=(1-p)+p/s$$
-$$Speedup=\frac{1}{(1-p)+p/s}$$
-
-p 是**原始執行時間比例**，不是程式碼行數比例。公式假設工作量固定，沒有額外平行 overhead，也沒有因 cache 改變而改變工作成本。[A3]
-
-### 3.2 教科書型例題 A3：四核心不等於四倍
-
-假設某工作原本 10 秒，80% 可理想平行分到四核心：
-
-- Serial：10×0.2 = 2 秒。
-- Parallel：10×0.8/4 = 2 秒。
-- 新時間：4 秒；speedup = **2.5×**。
-- Efficiency = 2.5/4 = **62.5%**。
-- 即使可平行部分無限快，speedup 上限仍是 1/0.2 = **5×**。
-
-**應用：** 如果影片分析程式主要在等相機與網路，再增加 CPU cores 不一定有顯著改善。先量測各階段時間，再決定優化位置。
-
-### 3.3 公開教科書原例
-
-《Dive Into Systems》§14.4.1 用以下數值區分 speedup 與 efficiency：[A4]
-
-| 原始時間 | 平行時間 | 核心數 | Speedup | Efficiency |
-| --- | --- | --- | --- | --- |
-| 60 s | 30 s | 2 | 2 | 1（100%） |
-| 60 s | 30 s | 4 | 2 | 0.5（50%） |
-
-兩者加速比一樣，但使用的資源不同。這是對原書例子的簡短重算，完整解說請看來源。實測偶爾可能出現 superlinear speedup，例如額外 cache 改善了記憶體行為；這超出上面固定成本模型的假設，不能當成一般保證。
-
+<a id="org-07"></a>
 <a id="arch-04"></a>
 
-## 4. 管線、分支預測與亂序執行
+### 7. Single-cycle, multi-cycle and pipelined execution
 
-### 4.1 管線先解決吞吐量，再面對相依性
-
-經典五級管線在理想情況可每 cycle 開始一條指令，但單條仍需穿過多級。公式 $N+k-1$ cycles 只適用於單發射、無 stall 等假設；詳細時序見 [組織與設計 §7](Computer_Organization_and_Design.md#org-07)。
-
-不要把 **latency**（一個操作多久完成）與 **initiation interval**（多久能開始下一個操作）混在一起：一個管線乘法器可以有多 cycle latency，卻每 cycle 接受新工作。[A5]
-
-### 4.2 Branch prediction
-
-CPU 在分支真正解出前預測下一個 PC，以減少取指等待。預測錯誤時，要丟棄較年輕的錯誤路徑指令並恢復正確路徑。預測方向與預測目標位址是相關但不同的問題。[A6]
-
-**教科書型例題 A4：分支成本。** 假設 base CPI=1、20% 指令為 branch、misprediction rate=5%、每次錯誤額外 4 cycles，忽略 penalty 重疊與其他 stall：
-
-$$CPI=1+0.20\times0.05\times4=\mathbf{1.04}$$
-
-若錯誤率變成 20%，CPI=1.16。在相同 IC、clock 下，較準預測的 speedup=1.16/1.04≈**1.115×**。
-
-**二位元飽和計數器的小例子：** 設 00/01 預測 not-taken，10/11 預測 taken。真實結果為 taken 就加一，否則減一，飽和在 00 與 11。從 10 開始，觀察 T、T、N、T，狀態依序為 11、11、10、11；只預測錯一次。這是簡化 predictor，不代表現代 CPU 的完整設計。
-
-### 4.3 Superscalar、out-of-order 與 register renaming
-
-| 名稱 | 解決什麼問題 | 不保證什麼 |
+| Organization | Operation | Cost |
 | --- | --- | --- |
-| Superscalar | 一個 cycle 可處理多條指令 | 不保證每次都填滿所有執行單元 |
-| Out-of-order（OoO） | 等待時先做獨立的後續工作 | 不能違反真實資料相依 |
-| Register renaming | 用內部名稱分開不同版本的同名暫存器 | 不會消除 RAW 依賴 |
-| In-order retirement | 按程式順序確認架構結果 | 不等於內部執行必須順序 |
+| Single-cycle | Every instruction completes in one long cycle | Clock period must accommodate longest allowed path |
+| Multi-cycle | One instruction advances through shorter steps | Can reuse hardware; variable CPI |
+| Pipeline | Several instructions occupy different stages | Better throughput; dependent work must be managed |
 
-RAW（read after write）是真正 producer-consumer 依賴；WAR、WAW 可能只是重用相同 register name 造成的名稱相依。Renaming 能解除後兩者。[A7]
+Classic teaching stages: IF (fetch), ID (decode/register read), EX (execute), MEM (data memory), WB (writeback). This is a model, not the universal organization of processors.
 
-**教科書型例題 A5：找出可先做的工作。**
+**O6. Throughput versus latency.** Five combinational stages cost 180,120,150,200,100 ps; register overhead=20 ps; no stalls or memory delays.
+
+| Quantity | Non-pipelined | Five-stage pipeline |
+| --- | --- | --- |
+| Clock period | 750+20=770 ps | 200+20=220 ps |
+| Cycles for 20 instructions | 20 | 20+5−1=24 |
+| Total time | 15,400 ps | 5,280 ps |
+| One instruction's latency | 770 ps | 1,100 ps |
+
+Speedup 15,400/5,280≈2.92. The pipeline is faster for a stream but slower for one instruction. Ideal N instructions in k stages need N+k−1 cycles only for a single-issue, balanced timing model with no stalls. A pipelined multiplier may take many cycles from input to output while accepting one new input each cycle.
+
+**O7. Load-use hazard.** Assume data becomes available at end of MEM and dependent add needs it at start of EX, ordinary forwarding and no cache miss.
+
+```asm
+lw  x5, 0(x6)
+add x7, x5, x8
+```
+
+| Instruction | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| lw | IF | ID | EX | MEM | WB | — | — |
+| add | — | IF | ID | ID stall | EX | MEM | WB |
+
+A bubble pauses EX in cycle 4, and forwarding supplies the load result in cycle 5. With different forwarding or memory timing the stall count can change.
+
+| Hazard | Explanation | Possible treatment |
+| --- | --- | --- |
+| Structural | Required shared resource is busy | Stall, duplicate resource, schedule differently |
+| Data | Needed output has not become available | Forward, stall, schedule independent operation |
+| Control | Correct next PC is not yet known | Stall, predict, squash speculation on misprediction |
+
+#### 7.1 Branch prediction and out-of-order execution
+
+Predict next fetch address early rather than wait for the branch to resolve. Direction and target are separate prediction problems. A wrong guess squashes younger wrong-path instructions and restores correct architectural execution. A two-bit saturating counter is a small educational model: states 0,1 predict not-taken; 2,3 predict taken. Increment on taken, decrement otherwise, clamp at 0 and 3. Starting at 2, outcomes T,T,N,T produce 3,3,2,3, with one wrong prediction.
+
+**A4.** Base CPI=1, branch fraction=0.2, misprediction fraction=0.05, added penalty=4 cycles, penalties nonoverlapping. CPI=1+0.2×0.05×4=1.04. At misprediction fraction 0.20, CPI=1.16. More accurate predictor speedup≈1.115 with unchanged instruction count and frequency.
+
+| Technique | Benefit | Limitation |
+| --- | --- | --- |
+| Superscalar | Issue or finish multiple instructions per cycle under favorable conditions | Units may be idle |
+| Out-of-order execution | Execute independent ready work while another waits | Cannot remove true dependencies |
+| Register renaming | Separate versions of architectural register names | RAW dependencies remain |
+| In-order retirement | Confirm architectural results in program order | Execution internally may be reordered |
+
+RAW: read after write, true producer-to-consumer dependency. WAR: write after read, often a naming conflict. WAW: write after write, another naming conflict. Renaming can remove false register dependencies, not actual data flow.
+
+**A5.** In the following sequence, second instruction needs loaded x5; the third is independent of the first two register operands and may execute early if resources allow. Architecturally visible exceptions and memory ordering must still be correct.
 
 ```asm
 lw  x5, 0(x10)
@@ -216,334 +347,748 @@ add x6, x5, x7
 add x8, x11, x12
 ```
 
-第二條必須等第一條的 x5。第三條的來源與前兩條獨立，OoO 設計在資源允許時可先執行它。其正確性仍需考量例外、記憶體順序及提交機制，不是「CPU 可以任意打亂程式」。
+Multiple independent accumulators may improve instruction-level parallelism. But rearranging floating-point additions changes rounding, so validate numerical output as well as execution time.
 
-**應用：** 用多個獨立累加器有機會增加 instruction-level parallelism；但浮點加法重新分組可能改變捨入結果。是否值得做，需測效能也需檢查數值正確性。
-
+<a id="org-08"></a>
 <a id="arch-05"></a>
 
-## 5. 快取效能與記憶體階層
+### 8. Memory hierarchy, cache organization and policies
 
-### 5.1 不同 miss 的原因
+Registers are very fast and small; caches exploit locality; SRAM/DRAM provide larger working storage; persistent storage has radically different latency and durability. Specific costs depend on the platform. A microcontroller might not have conventional data cache or DRAM at all.
 
-| Miss 類型 | 原因 | 可能改善方向 |
+```mermaid
+flowchart TD
+    R["Registers: small, directly referenced"] <--> L1["L1 instruction/data cache (if present)"]
+    L1 <--> L2["L2 or shared cache (if present)"]
+    L2 <--> RAM["Main memory"]
+    RAM <--> STORAGE["Persistent storage via OS or controller"]
+```
+
+Temporal locality: reuse the same location soon. Spatial locality: access nearby locations soon. A cache line brings a block of adjacent bytes. The **working set** is the useful collection of data/instructions active over a chosen interval.
+
+**O8. Decode a cache address.** 32-bit byte address, 32 KiB data capacity, 64-byte lines, four ways. Sets=32768/(64×4)=128. Offset=6 bits, index=7 bits, tag=19 bits. For 0x12345678:
+
+| Field | Operation | Result |
 | --- | --- | --- |
-| Compulsory | 第一次需要某個 block | 預取或資料重用；第一次取資料的成本不會憑空消失 |
-| Capacity | Working set 超過 cache 可容納量 | 分塊、縮小 working set、增加容量 |
-| Conflict | 多個 block 競爭受限的同一 set | 增加 associativity、調整布局 |
+| Offset | address & 0x3f | 0x38 (56) |
+| Set index | (address >> 6) & 0x7f | 0x59 (89) |
+| Tag | address >> 13 | 0x91A2 |
 
-3C 是基本分類；多核心 coherence 等還可能產生其他 miss。不能看到 tag mismatch 就一律稱為 conflict miss：第一次讀到一個新 block 仍屬 compulsory。[A8]
+Reconstruct with (tag << 13) OR (index << 6) OR offset. Search valid ways in the selected set and compare tags. Data capacity excludes tag/valid/dirty metadata in this problem. For a 16-bit byte address, 128 direct-mapped lines and 32-byte blocks, the original [Dive Into Systems read example](https://diveintosystems.org/book/C11-MemHierarchy/caching.html) illustrates the following address calculations:
 
-### 5.2 教科書型例題 A6：同容量，不同映射
+| Address | Tag | Index | Offset | Initially empty trace |
+| --- | --- | --- | --- | --- |
+| 0xA064 | A | 3 | 4 | Miss |
+| 0xA067 | A | 3 | 7 | Hit |
+| 0x9020 | 9 | 1 | 0 | Miss |
+| 0xF065 | F | 3 | 5 | Miss |
 
-假設 cache 資料容量 16 bytes、block=4 bytes、只讀、初始為空，依序讀取位址 `0, 16, 0, 16`。
+Same index is not enough for a hit. The valid bit and tag also matter.
 
-| 地址 | Block number | Direct-mapped index（4 lines） | Direct-mapped | 2-way（2 sets） |
+| Miss type | Explanation | Candidate response |
+| --- | --- | --- |
+| Compulsory | First access to that block | Prefetch or reuse if useful |
+| Capacity | Working set exceeds capacity | Blocking/tiling, reduce working set |
+| Conflict | Blocks compete for constrained sets | Better layout, more associativity |
+| Coherence-related | Other agents invalidate or move data | Reduce sharing and ownership changes |
+
+**A6. Same capacity, different mapping.** Sixteen-byte data cache, four-byte line, initially empty, read-only sequence 0,16,0,16.
+
+| Address | Block | Direct-mapped index | Direct-mapped | 2-way, 2 sets |
 | --- | --- | --- | --- | --- |
 | 0 | 0 | 0 | Miss | Miss |
 | 16 | 4 | 0 | Miss | Miss |
 | 0 | 0 | 0 | Miss | Hit |
 | 16 | 4 | 0 | Miss | Hit |
 
-Direct-mapped 的兩個 block 不斷替換同一 line；2-way 的 set 0 可以同時容納它們。兩者資料容量相同。前兩次是 compulsory misses；direct-mapped 後兩次展示 conflict misses。
+The first two accesses are compulsory; the later direct-mapped misses result from conflict. Each organization stores four lines total.
 
-### 5.3 寫入有兩個不同維度
+Two independent policy dimensions:
 
-| 決策 | 選項 | 行為 |
+| Decision | Choices | Consequence |
 | --- | --- | --- |
-| Write hit 時如何更新下層 | Write-through / write-back | 每次向下傳遞，或先標 dirty、稍後寫回 |
-| Write miss 是否載入 block | Write-allocate / no-write-allocate | 先取得 block 再寫，或不因該次 store 配入 cache |
+| Write hit | Write-through / write-back | Send changes below immediately or mark dirty and defer |
+| Write miss | Write-allocate / no-write-allocate | Bring block into cache or bypass allocation for the store |
 
-Write-back 常配合 write-allocate，但兩個維度不能當成同義詞。Dirty 表示修改後需要適當寫回／傳播，不表示資料損壞。[A8][A9]
+Dirty means modified and requiring appropriate propagation, not corrupted. Real systems may use buffers and multiple levels. A cache miss is not necessarily a complete stall.
 
-### 5.4 AMAT：平均存取時間
+#### 8.1 Average memory access time
 
-$$AMAT=T_{hit}+r_{miss}\times P_{miss}$$
+$$AMAT=T_{hit}+r_{miss}P_{miss}$$
 
-本式的 miss penalty 是 **hit lookup 之後額外增加的時間**。若題目給的 miss time 已包含 lookup，就不能再重複加。[A9]
+Here P is additional time after a hit lookup; do not add it twice if the given miss time includes that lookup.
 
-**教科書型例題 A7：** hit time=1 ns、miss rate=5%、額外 penalty=60 ns：AMAT=1+0.05×60=**4 ns**。
+**A7.** Hit=1 ns, miss rate=5%, additional penalty=60 ns. AMAT=1+0.05×60=4 ns.
 
-**教科書型例題 A8：兩層 AMAT。** L1 hit=1 ns、L1 miss rate=10%；L2 lookup=5 ns、L2 local miss rate=20%；L2 miss 後額外 memory penalty=50 ns：
+**A8.** L1 lookup=1 ns, miss fraction=0.10; L2 lookup=5 ns, local miss fraction=0.20; additional memory penalty=50 ns. AMAT=1+0.10(5+0.20×50)=2.5 ns. Global fraction of requests missing both caches=0.10×0.20=0.02. L2 local miss rate uses only requests reaching L2.
 
-$$AMAT=1+0.10\times(5+0.20\times50)=\mathbf{2.5\ ns}$$
+CPI and AMAT are not interchangeable. Some memory delay can overlap other instructions or memory requests.
 
-- L2 local miss rate：在**到達 L2** 的請求中，有多少 miss。
-- Global miss rate：相對全部原始請求；本例為 0.10×0.20=**2%**。
+**A9.** A 64-byte line holds sixteen four-byte elements. For row-major C arrays with 1024 elements per row, stepping to adjacent columns in a row advances four bytes, stepping to the next row at the same column advances 4096 bytes. The first pattern often enjoys spatial locality; actual speedup depends on prefetch, cache size, optimizer and workload.
 
-AMAT 不是整個程式的 CPI。亂序執行與 memory-level parallelism 可重疊等待；不能把每次存取的 AMAT 直接全部加到 CPU time。
+#### 8.2 Lab 2 — cache simulator
 
-### 5.5 生活與程式中的 locality
-
-C 二維陣列按 row-major 排列。若元素 4 bytes、每列 1024 個元素，沿同一列前進一步相差 4 bytes，沿同一欄跳到下一列則相差 4096 bytes。
-
-**教科書型例題 A9：** 假設一條 64-byte cache line 且每個元素 4 bytes，一條 line 可容納 **16 個元素**。逐列掃描可重用同一 line 的鄰近值；逐欄掃描可能在每次讀取間跨越很大距離。[A10]
-
-這不保證任何程式逐列一定快 16 倍；預取、cache 容量、編譯器轉換與資料布局都會影響實測。矩陣乘法的 tiling 就是把多次使用的區塊留在較快儲存體，減少重複搬資料。
-
-<a id="arch-06"></a>
-
-## 6. 虛擬記憶體與 TLB
-
-### 6.1 位址轉換不是「RAM 不夠就用硬碟」而已
-
-Virtual memory 提供位址映射及存取保護；OS 管理 page tables，硬體協助翻譯。Demand paging／swap 是相關機制，但不是虛擬記憶體的全部定義。[A11]
-
-| 名詞 | 意義 |
-| --- | --- |
-| Virtual address（VA） | 程式使用的位址 |
-| Physical address（PA） | 實際記憶體系統使用的位址 |
-| VPN / PPN | Virtual / physical page number |
-| Page offset | 頁面內的 byte 位置 |
-| TLB | 快取位址轉換與相關權限資訊 |
-
-### 6.2 教科書型例題 A10：頁面轉換
-
-假設 page size=4 KiB=$2^{12}$ bytes，VA=`0x12345ABC`，VPN=`0x12345` 的 page table entry 指向 PPN=`0xABCDE`，且權限允許：
-
-1. 低 12 bits offset=`0xABC`。
-2. VPN=`0x12345`，經轉換取得 PPN=`0xABCDE`。
-3. PA=`(0xABCDE << 12) | 0xABC` = **`0xABCDEABC`**。
-
-Offset 保持不變。4 KiB 是本題設定，不是所有系統只能用的 page size；實作的 virtual/physical address bits 也不必等於 CPU register width。
-
-### 6.3 三種容易混淆的事件
-
-| 事件 | 缺少／不符合什麼 | 後續可能動作 |
-| --- | --- | --- |
-| Cache miss | 要的指令／資料不在該 cache | 往下層取資料 |
-| TLB miss | 位址轉換不在 TLB | Page table walk，或依架構以軟體處理 |
-| Page fault | 頁面映射／存取權限不符合要求 | OS 分配、載入、處理 copy-on-write，或拒絕存取 |
-
-**TLB miss 不等於 page fault；page fault 也不一定需要磁碟 I/O。** Kernel 也常使用 virtual addresses，不宜把教學簡化敘述誤讀成「kernel 完全不做位址轉換」。[A11][A12]
-
-**應用：** 第一次走訪大型陣列可能觸發頁面配置；暖機前後的耗時差別，未必全是 CPU cache 效果。
-
-<a id="arch-07"></a>
-
-## 7. 多核心、coherence 與 consistency
-
-### 7.1 有共享記憶體，為什麼還需要同步？
-
-不同 cores 可能持有同一資料的 cache copies。**Coherence** 關注同一位置的讀寫如何一致；**consistency** 定義多個位置的操作可以呈現什麼順序。兩者不是同一問題。[A13][A14]
-
-```mermaid
-flowchart TD
-    C0[Core 0] --> L0[Private cache 0]
-    C1[Core 1] --> L1[Private cache 1]
-    L0 <--> X[Coherence interconnect]
-    L1 <--> X
-    X <--> M[Shared memory system]
-```
-
-這是概念關係圖，不代表所有 CPU 都有相同 cache 層級或共享拓樸。
-
-### 7.2 MESI 入門
-
-| 狀態 | 教學意義 |
-| --- | --- |
-| Modified | 這份 copy 已修改，與下層不一致，具寫入所有權 |
-| Exclusive | 只有此 cache 持有，且資料乾淨 |
-| Shared | 可能有多個乾淨 copies |
-| Invalid | 本 copy 不可使用 |
-
-MESI 是常見的概念模型；實際協定可能增加狀態、目錄與過渡狀態。不要由名稱推定某顆 CPU 完整採用這四個狀態。[A13]
-
-### 7.3 教科書型例題 A11：false sharing
-
-假設 coherence block=64 bytes，兩個執行緒分別頻繁更新不同的 8-byte counter，但兩個 counter 在同一條 line。它們沒有共用同一變數，仍可能反覆爭取同一 line 的寫入所有權。[A13]
-
-可能做法：各執行緒使用本地累計，再批次合併；或依實際平台適當分離資料。Padding 會增加容量成本，不能只憑增加空白就宣稱加速。
-
-### 7.4 Coherent 不表示操作已經 atomic
-
-`counter++` 通常涉及 read、add、write。兩個執行緒可能都讀到 10，然後各寫 11；即使 cache coherence 正常，仍會丟失一次更新。需要語言層級的 mutex／atomic 操作。[A15]
-
-「先寫資料，再設 ready flag」也需要正確的同步關係。不要用普通變數或 `volatile` 取代 C/C++ 的 thread synchronization；硬體 fence 與語言 memory model 的對應需依工具鏈處理。[A14][A15][A19]
-
-**應用：** 多感測器系統中，讀取執行緒與警報執行緒共享狀態時，可先使用受保護的 queue／mutex，再量測是否需要更細緻的設計。
-
-<a id="arch-08"></a>
-
-## 8. SIMD、GPU 與 Roofline
-
-### 8.1 三種不同平行性
-
-| 方法 | 並行的單位 | 常見工作 |
-| --- | --- | --- |
-| Instruction-level parallelism | 同一指令流中的獨立指令 | CPU 內部多執行單元 |
-| SIMD / vector | 同一操作處理多個資料元素 | 音訊、影像像素、向量運算 |
-| Thread-level parallelism | 多個執行緒／工作 | 伺服器請求、分塊計算 |
-
-GPU 適合大量可並行的工作，但資料傳輸、啟動成本、不規則存取與分歧控制流可能降低效益。「用了 GPU」不是速度保證。[A16]
-
-### 8.2 Roofline：算得快，還是餵不飽？
-
-Operational intensity（I）是在指定記憶體階層邊界，每搬一 byte 能做多少運算。採 FLOP/byte 及 FLOP/s：
-
-$$P_{attainable}\le\min(P_{peak},BW\times I)$$
-
-BW 必須與 I 使用**同一個記憶體邊界**。若 I 以 DRAM traffic 計算，就不能隨便代入 L1 bandwidth。[A17]
-
-**教科書型例題 A12：** 假設運算峰值 100 GFLOP/s、記憶體頻寬 20 GB/s、I=2 FLOP/byte，memory roof=40 GFLOP/s，因此模型上限是 **40 GFLOP/s**。若透過重用資料把 I 提升為 8，memory roof=160，則上限改由計算端限制為 **100 GFLOP/s**。
-
-這是上界，不是達成保證；本例使用十進位 GB 與 GFLOP。也不是建議看到低效能就只更換 CPU：可能應先減少資料搬移。
-
-**應用：** 影像處理若對每個像素只做少量運算卻搬很多資料，可能受頻寬限制；矩陣運算若能重用資料，較可能提高 operational intensity。
-
-<a id="arch-09"></a>
-
-## 9. 通用系統的架構應用
-
-### 9.1 從工作負載選擇觀察重點
-
-| 場景 | 常見需求 | 應觀察的指標 |
-| --- | --- | --- |
-| 互動式應用 | 操作後快速回應 | 端到端延遲與尾端延遲 |
-| 影片批次轉碼 | 一段時間內完成大量資料 | 吞吐量、能耗與平行效率 |
-| 資料庫 | 查詢、更新及持久化 | I/O、cache、鎖競爭與一致性 |
-| 週期性量測 | 定時取得並處理樣本 | 取樣間隔、抖動與最壞延遲 |
-
-### 9.2 量測鏈的時間預算（通用案例）
-
-把總時間拆成取樣等待、計算與輸出，才能知道加快 CPU 的效果。以下為自編模型，不對應任何特定專案或產品。
-
-**教科書型例題 A13：** 假設每 100 ms 取樣一次，判斷與輸出固定再花 5 ms，事件剛好錯過取樣，且忽略感測器自身反應及 OS 抖動，理想最壞等待可接近 **105 ms**。把計算時間從 5 ms 降至 1 ms，並不能消除 100 ms 的取樣等待。
-
-一般 Linux 上的平均量測不等於最壞反應時間保證。若將來有嚴格 deadline，還要分析排程、阻塞、I/O 與故障情境，不能只用平均 FPS 或 CPU 利用率評估。
-
-<a id="arch-10"></a>
-
-## 10. 動手實驗與綜合練習
-
-### 10.1 可執行的 direct-mapped cache 教學模型
-
-將程式存為 `cache_demo.py`，使用 Python 3 執行 `python3 cache_demo.py`。本程式模擬 byte addresses 的 read accesses；不模擬實機 timing、write-back、prefetch、virtual memory 或 multicore。
+This original expanded model compares direct-mapped and set-associative read-only caches with least-recently-used replacement. It deliberately omits timing, write policies, prefetch, VM and coherence.
 
 ```python
-def direct_mapped_trace(addresses, capacity_bytes, block_bytes):
-    if capacity_bytes <= 0 or block_bytes <= 0:
-        raise ValueError("Sizes must be positive")
-    if capacity_bytes % block_bytes != 0:
-        raise ValueError("Capacity must be divisible by block size")
-    lines = capacity_bytes // block_bytes
-    tags = [None] * lines  # None means invalid
+def cache_trace(addresses, capacity_bytes, block_bytes, ways=1):
+    if min(capacity_bytes, block_bytes, ways) <= 0:
+        raise ValueError("Sizes and ways must be positive")
+    if capacity_bytes % (block_bytes * ways):
+        raise ValueError("Capacity must divide into whole sets")
+    sets = capacity_bytes // (block_bytes * ways)
+    tags = [[] for _ in range(sets)]
     result = []
     for address in addresses:
         if address < 0:
             raise ValueError("Addresses must be nonnegative")
         block = address // block_bytes
-        index = block % lines
-        tag = block // lines
-        hit = tags[index] == tag
+        index = block % sets
+        tag = block // sets
+        line = tags[index]
+        hit = tag in line
+        if hit:
+            line.remove(tag)
+        elif len(line) == ways:
+            line.pop(0)
+        line.append(tag)
         result.append((address, index, tag, "hit" if hit else "miss"))
-        tags[index] = tag
     return result
 
+def direct_mapped_trace(addresses, capacity_bytes, block_bytes):
+    return cache_trace(addresses, capacity_bytes, block_bytes)
 
 if __name__ == "__main__":
-    rows = direct_mapped_trace([0, 16, 0, 16], 16, 4)
-    for row in rows:
-        print(row)
-    assert [row[3] for row in rows] == ["miss"] * 4
+    trace = [0, 16, 0, 16]
+    for ways in (1, 2):
+        rows = cache_trace(trace, 16, 4, ways)
+        print(ways, rows)
+        expected = ["miss"] * 4 if ways == 1 else ["miss", "miss", "hit", "hit"]
+        assert [row[3] for row in rows] == expected
+    rows = direct_mapped_trace([0, 4, 0, 4], 16, 4)
+    assert [r[3] for r in rows] == ["miss", "miss", "hit", "hit"]
+    # Three competing blocks, two ways: LRU evicts block zero.
+    rows = cache_trace([0, 8, 16, 8, 0], 16, 4, 2)
+    assert [r[3] for r in rows] == ["miss", "miss", "miss", "hit", "miss"]
+    for args in (([0], 15, 4, 1), ([-1], 16, 4, 1)):
+        try:
+            cache_trace(*args)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid input accepted")
 ```
 
-預期輸出：
+Predict the traces, then execute. Record misses separately from any performance measurement. Add a get-hit-rate helper; handle the empty trace explicitly rather than divide by zero. Write-back behavior would require dirty state and memory-traffic accounting.
 
-```text
-(0, 0, 0, 'miss')
-(16, 0, 1, 'miss')
-(0, 0, 0, 'miss')
-(16, 0, 1, 'miss')
+### 9. I/O, interrupts and DMA
+
+<a id="org-09"></a>
+
+MMIO maps peripheral control/status registers into an address space. Reads and writes can have device side effects. A memory address can refer to a UART data register rather than SRAM. Access width, ordering and read-modify-write safety depend on the peripheral manual. The OS normally mediates application device access through drivers.
+
+| Method | What happens | Trade-off |
+| --- | --- | --- |
+| Polling | CPU checks device status periodically | Simple, but consumes time or delays detection |
+| Interrupt | Event triggers an exception/handler mechanism | Asynchronous event service with entry/exit/jitter costs |
+| DMA | Controller performs data transfer | Less copying by CPU, setup/completion/error costs |
+
+An interrupt typically arrives asynchronously relative to executing instructions; synchronous exceptions arise from executing an instruction. Exact vocabulary differs by ISA. An OS signal, a C function call and a hardware interrupt are not equivalent.
+
+**O9.** Polling every 10 ms, events uniformly distributed, negligible service costs: waiting is between zero and nearly 10 ms, average 5 ms. Real service latency includes masking, higher-priority events and scheduling.
+
+A DMA controller needs a buffer, transfer length/address and appropriate configuration. A CPU virtual address need not equal the address a device uses. IOMMUs, bus mappings and cache coherence matter. See the [Linux DMA mapping guide](https://docs.kernel.org/core-api/dma-api-howto.html) for Linux, and the MCU's reference manual for a Cortex-M implementation. Volatile by itself neither makes operations atomic nor maintains DMA coherence.
+
+## Part II — Architecture and performance
+
+<a id="arch-02"></a>
+
+### 10. Define the metric before optimizing
+
+| Metric | Meaning | Example |
+| --- | --- | --- |
+| Latency | Time to complete one item | Time from a motion sample to a display update |
+| Throughput | Completed items per unit time | Records processed/s |
+| CPU time | CPU execution cost attributed to work | Time spent computing |
+| Wall-clock time | Actual elapsed time | Includes I/O wait and scheduling |
+| Jitter | Variation in timing | Variation of consecutive sample intervals |
+| Tail latency | Slow-end distribution statistic | p99, with enough observations and defined method |
+
+Multithreaded CPU-time sums can exceed elapsed time. High throughput does not prove low latency. Batching usually amortizes overhead but can increase waiting for the earliest item.
+
+$$T_{CPU}=IC\times CPI\times T_{cycle}=\frac{IC\times CPI}{f}$$
+
+IC counts dynamically executed instructions, not program lines. f is cycles/s. CPI is average cycles/instruction for the workload and may be below one on a superscalar processor. A clock that changes frequency requires suitable effective values or measured counters rather than an assumed constant.
+
+**Warm-up:** 1000 instructions × 2 cycles/instruction =2000 cycles. At 1 MHz, 0.002 s; doubling frequency halves this only if everything else remains unchanged.
+
+**A1.** Same workload and 10⁹ dynamic instructions:
+
+| CPU | Frequency | CPI | Time |
+| --- | --- | --- | --- |
+| A | 2 GHz | 1.2 | 0.60 s |
+| B | 3 GHz | 2.0 | 0.667 s |
+
+A beats B by about 1.11× despite its lower frequency. If compiler or ISA changes instruction count, recalculate.
+
+**A2. Weighted CPI.** Arithmetic 50% at one cycle, load/store 30% at two, branches 20% at three. CPI=0.5×1+0.3×2+0.2×3=1.7. Improve load/store to 1.5; CPI=1.55 and speedup=1.7/1.55≈1.097. This cost model assumes the average per category includes the relevant effects; avoid double-counting overlapping stalls.
+
+```mermaid
+flowchart TD
+    T["Total elapsed time"] --> COMP["Computation"]
+    T --> WAIT["Data and event waits"]
+    COMP --> INST["Instructions, CPI, frequency"]
+    WAIT --> LAT["Cache, I/O, queues, scheduling"]
+    INST --> MEAS["Measure total again"]
+    LAT --> MEAS
 ```
 
-延伸：把序列改為 `[0, 4, 0, 4]`，結果為 miss、miss、hit、hit。先預測，再執行，最後說明 index 為何不同。
+A credible benchmark records workload, correctness check, baseline, CPU/OS, compiler flags, data layout, input sizes, number of repeats and chosen metric. With a parallel version, record the original serial baseline and the parallel program with one thread so framework overhead is visible.
 
-### 10.2 實機量測練習：不要預先填答案
+<a id="arch-03"></a>
 
-在自己的電腦以 C 建立二維陣列，分別逐列與逐欄求和；將總和輸出以避免整段計算被當成無用工作刪除。固定 compiler flags，記錄資料大小，重複執行並交換測試順序；檢查 optimizer 是否重排／向量化迴圈。
+### 11. Amdahl's law
 
-| 記錄欄位 | 你的結果 |
+Normalize original time to one. If fraction p can be accelerated by factor s and everything else stays constant:
+
+$$Speedup=\frac{1}{(1-p)+p/s}.$$
+
+p is fraction of **original time**, not fraction of source lines. This is fixed workload with no added parallelization overhead and unchanged memory cost.
+
+**A3.** Ten-second task, 80% perfectly parallelizable, four cores: serial cost=2 s, parallel cost=8/4=2 s, total=4 s, speedup=2.5×, efficiency=2.5/4=62.5%. Infinite cores yield at most 5×. If only half a task can be improved, even zero time for that half yields at most 2×.
+
+The public [Dive Into Systems performance example](https://diveintosystems.org/book/C14-SharedMemory/performance_basics.html) uses a 60 s baseline and a 30 s parallel run. Speedup is 2 for both two and four cores; efficiencies are 100% and 50%, respectively. Identical speedup need not mean identical resource consumption. Superlinear observations can occur when additional memory capacity changes workload behavior, outside this model.
+
+**New design problem:** Original processing spends 3 ms copying, 4 ms filtering, 3 ms waiting for I/O. A twice-as-fast filter saves 2 ms, yielding 8 ms and 1.25× speedup. Eliminating only half the copying instead saves 1.5 ms, yielding 8.5 ms. Combining both saves 3.5 ms if changes are independent. Measure, then re-evaluate assumptions.
+
+<a id="arch-06"></a>
+
+### 12. Virtual memory, TLBs and protection
+
+Virtual memory supports mappings and protections, not merely moving data to disk when RAM is full. A process issues virtual addresses; a translation mechanism maps them to physical resources based on page tables and access permissions. OS kernels can also operate through virtual mappings. An MCU without an MMU may instead use an MPU to enforce region-based protection; an MPU is not a page-table translator.
+
+| Item | Meaning |
 | --- | --- |
-| CPU / OS / compiler / flags | 待量測 |
-| 元素型別、矩陣尺寸、總 bytes | 待量測 |
-| 兩種順序的 checksum 是否相同 | 待量測 |
-| 重複次數、median、最小／最大時間 | 待量測 |
-| 是否做 warm-up；是否包含配置與初始化 | 待記錄 |
+| VA / PA | Virtual address / physical address |
+| VPN / PPN | Virtual page number / physical page number |
+| Page offset | Position within a page |
+| PTE | Page table entry |
+| TLB | Cached translations and associated attributes |
 
-不要把 Python 純迴圈的時間直接解讀為「硬體 cache 效果」；interpreter 成本可能主導。若結果與直覺不同，先查程式、資料規模與 compiler，再下結論。[A3][A10]
+```mermaid
+flowchart LR
+    VA["Virtual address"] --> VPN["Virtual page number"]
+    VA --> OFF["Page offset"]
+    VPN --> TLB{"Matching TLB entry?"}
+    TLB -->|Yes| PERM["Check translation and access"]
+    TLB -->|No| WALK["Resolve through page tables or software"]
+    WALK --> PERM
+    PERM -->|Allowed| PPN["Physical page number"]
+    PERM -->|Not allowed or unmapped| FAULT["Fault handling"]
+    PPN --> PA["Physical address"]
+    OFF --> PA
+```
 
-### 10.3 綜合練習
+**A10.** Page size=4096=2¹² bytes. VA 0x12345ABC has VPN 0x12345, offset 0xABC. Mapping PPN 0xABCDE with valid access gives PA 0xABCDEABC. Offset remains unchanged. Address width and supported page sizes vary by implementation.
 
-1. 某程式 IC=$2\times10^8$、CPI=1.5、clock=2 GHz，CPU time 是多少？
-2. 90% 原始時間可理想平行化，8 核心的 speedup 與無限核心上限？
-3. Cache hit=2 ns、miss rate=4%、額外 penalty=80 ns，AMAT？
-4. 16 KiB、4-way、64-byte blocks、32-bit byte address：set／offset／index／tag？
-5. 4 KiB page，VA=`0x3456`，VPN=3 映射到 PPN=9，PA？
-6. 200 GFLOP/s、40 GB/s、I=2 FLOP/byte，Roofline 上限？
-7. CPU utilization 低，但警報慢，是否表示「CPU 太弱」？
+| Event | Missing or invalid | Common outcome |
+| --- | --- | --- |
+| Cache miss | Desired block absent from this cache | Fetch from lower level |
+| TLB miss | Translation absent from TLB | Hardware page-table walk or software refill |
+| Page fault | Translation/access does not satisfy requested operation | Allocate, load, copy-on-write, signal or other fault handling |
+
+**TLB miss does not imply page fault; page fault does not imply disk I/O.** First-touch memory allocation, demand paging, cache warm-up and TLB warm-up can all affect benchmarks. For Linux mapping experiments, define whether measurements include first touch and page faults. Do not assume a single virtual address identifies one physical page across processes or over time.
+
+**New exercise:** Four-level hypothetical radix page table with 9 index bits per level and 12-bit offset covers a 48-bit VA region; 512 entries per 4 KiB table if entries are eight bytes. Each page-table level selects the next table or a leaf according to platform rules. In a simplified model with every level uncached and one memory operation per level, a TLB miss may require four translations reads plus the data access. Real processors use caching, huge pages and optimized walkers.
+
+<a id="arch-07"></a>
+
+### 13. Multicore: coherence, consistency and synchronization
+
+```mermaid
+flowchart TD
+    C0["Core 0"] <--> L0["Private cache 0"]
+    C1["Core 1"] <--> L1["Private cache 1"]
+    L0 <--> IC["Coherence interconnect"]
+    L1 <--> IC
+    IC <--> MEM["Shared memory system"]
+```
+
+Coherence addresses observations of a given memory location among caches. Consistency specifies allowed ordering of operations across memory locations. Neither alone makes a compound language-level operation indivisible.
+
+| Illustrative MESI state | Meaning |
+| --- | --- |
+| Modified | Dirty copy with ownership |
+| Exclusive | Clean copy with exclusive ownership |
+| Shared | Clean copies may exist elsewhere |
+| Invalid | Unusable entry |
+
+Actual protocols may include additional states, transient states, different topologies and directories.
+
+**A11. False sharing.** Two threads repeatedly update separate eight-byte counters located in a single 64-byte coherence line. The values are logically separate but the write ownership may move back and forth. Each thread can accumulate locally and merge periodically or arrange data in separate cache lines when the platform supports it. Padding trades memory footprint for less ownership traffic; measure both.
+
+A plain counter++ is a read-add-write and can lose increments when unsynchronized. At the C language level a data race on ordinary shared memory is undefined behavior. Hardware coherence does not fix that. Use a mutex or appropriate atomics. A producer publishing a data-ready flag must establish the intended synchronization with the consumer; C volatile is not a replacement. See [OS, RTOS and concurrency](ESE_Core/03_Embedded_Software_and_Linux.md) for mutexes and atomic operations.
+
+<a id="arch-08"></a>
+
+### 14. SIMD, GPUs, DSPs and the Roofline model
+
+| Parallel mechanism | Parallel unit | Example |
+| --- | --- | --- |
+| Instruction-level | Independent instructions | Several accumulators |
+| SIMD/vector | Data elements within a vector operation | Filtering multiple values |
+| Thread-level | Concurrent threads/tasks | Process separate buffers |
+| Hardware pipeline | Stages with independent records in flight | FPGA signal-processing path |
+
+GPU acceleration is most attractive for substantial data-parallel work. Launch, transfers, irregular access and divergent control flow reduce gains. DSP instructions may provide multiply-accumulate or saturation operations useful in signal processing. A tiny model may run more efficiently on a CPU than on an accelerator once movement and setup are included.
+
+The Roofline model gives a simplified upper bound for throughput:
+
+$$P\le\min(P_{peak},BW\times I)$$
+
+Operational intensity I is FLOPs per byte moved at the chosen memory boundary. BW must be measured at that same boundary. If I refers to DRAM bytes, L1 bandwidth is the wrong BW.
+
+**A12.** Peak compute=100 GFLOP/s, memory BW=20 GB/s, intensity=2 FLOP/byte. Bandwidth roof=40 GFLOP/s, bound=40. If reuse increases intensity to 8, bandwidth roof=160 and modeled bound=100. Crossover I=100/20=5 FLOP/byte. These are bounds, not guaranteed achieved speeds.
+
+```mermaid
+flowchart LR
+    W["Workload"] --> I["Compute operations per byte"]
+    W --> BW["Bandwidth at chosen boundary"]
+    I --> M["Memory roof"]
+    BW --> M
+    P["Peak compute roof"] --> B["Smaller bound"]
+    M --> B
+    B --> TEST["Compare measured performance"]
+```
+
+For original technical context see the [Roofline technical report](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html).
+
+<a id="arch-09"></a>
+
+### 15. Measurement-driven architectural choices
+
+| Workload | Metrics worth measuring |
+| --- | --- |
+| Interactive UI | End-to-end and tail latency |
+| Batch transcoding | Throughput, energy, parallel efficiency |
+| Database | I/O, locking, cache, persistence |
+| Sensor node | Sample timing, missing records, energy and deadline misses |
+
+**A13. Sampling floor.** Sampling every 100 ms, computation/output fixed at 5 ms, event just misses a sample: ideal worst wait approaches 105 ms, ignoring sensor physical response and jitter. A compute optimization from 5 to 1 ms cannot remove sampling delay.
+
+**Supplemental A13b.** 200 records/s with 0.6 ms CPU work per record gives 120 ms CPU time per second, 12% ideal single-core utilization. Twice-as-fast computation reduces it to 6%, excluding ISR, OS, transport and copying. Overall latency may barely change if queued or waiting for communication.
+
+| Symptom | Investigate |
+| --- | --- |
+| Slow compute | Profile hot functions, instruction count and CPI |
+| Slow movement | Bandwidth, copies, cache misses |
+| Irregular timing | Queue depth, scheduling, blocking, missed deadlines |
+| High energy | Active/sleep duty cycle, energy per record, rail current |
+
+Time from event to visible result requires one clock basis or synchronized timestamps; independent unsynchronized clocks can produce misleading negative or inconsistent delays. Ordinary Linux averages do not prove a hard real-time bound.
+
+## Part III — Embedded systems architecture
+
+<a id="embedded-architecture"></a>
+<a id="ese-arch-01"></a>
+
+### 16. Partition a wearable system
+
+Start with requirements: sampling frequency, acceptable delay and loss, RAM, flash, energy, communications and recovery. Then choose a compute platform and assign responsibilities.
+
+```mermaid
+flowchart LR
+    S["Sensor and sample-ready event"] --> D["Peripheral / DMA"]
+    D --> Q["Bounded buffer"]
+    Q --> C["CPU / DSP processing"]
+    C --> O["BLE / local storage"]
+    TIMER["Timer / clock"] --> D
+    W["Watchdog / supervisor"] -.-> C
+    P["Power supply"] -.-> S
+    P -.-> C
+    classDef hw fill:#DCEAFE,stroke:#2563EB,color:#172D4E;
+    classDef sw fill:#DDF5E9,stroke:#16855D,color:#123528;
+    classDef sys fill:#FFF0D8,stroke:#B87812,color:#49310A;
+    class S,D,TIMER,P hw;
+    class Q,C sw;
+    class O,W sys;
+```
+
+| Architecture | Fit | Cost or risk |
+| --- | --- | --- |
+| Bare-metal MCU | Small periodic control and simple events | Explicit scheduling and limited resources |
+| MCU + RTOS | Multiple tasks with events and timing | Per-task stacks, context switches, synchronization |
+| MCU + DSP/accelerator | Repeated numeric kernels | Data representation, movement and startup |
+| Linux SoC | Complex networking, UI and file systems | Boot time, memory and power; ordinary scheduling is not a hard real-time guarantee |
+| FPGA | Custom parallel logic and deterministic-cycle datapaths | HDL tools, timing closure, verification |
+| Mixed MCU + host | MCU handles timely acquisition, Linux handles UI | IPC, failure isolation, versioning and clocks |
+
+A 200 samples/s low-power node whose UI lives on a phone should first compare MCU bare-metal and RTOS paths against explicit requirements. A desktop Linux-sized board may be appropriate for prototyping, but do not select based on convenience alone.
+
+<a id="ese-arch-02"></a>
+
+### 17. Cortex-M startup and memory mapping
+
+Cortex-M startup provides initial stack/exception vectors and a reset handler. A common CMSIS-based sequence calls system initialization and the runtime, which initializes memory and calls main. A vendor bootloader or secure boot may add earlier steps, and the exact placement/order is platform-dependent.
+
+```mermaid
+flowchart TD
+    RESET["Reset"] --> VECT["Initial stack and vector table"]
+    VECT --> HANDLER["Reset handler"]
+    HANDLER --> SYS["Device system initialization"]
+    SYS --> RT["C/C++ runtime: data, bss, constructors as applicable"]
+    RT --> MAIN["main: application initialization"]
+    MAIN --> LOOP["Event loop or scheduler"]
+```
+
+| Section / resource | Typical meaning | Typical cost |
+| --- | --- | --- |
+| .text | Instructions | Flash/ROM storage |
+| .rodata | Read-only constants | Often flash/ROM |
+| .data | Initialized static objects | RAM at runtime, initialization image often in flash |
+| .bss | Zero-initialized static objects | RAM and startup clear, no full initialized flash payload |
+| Stack | Calls, locals, saved state | RAM; each task may have a separate stack |
+| Heap | Dynamic allocations, if enabled | RAM; allocator overhead and fragmentation possible |
+
+Linker scripts/scatter files define placement, alignment, symbols and load/run addresses; actual addresses are vendor-specific. A map file helps attribute static memory; it cannot prove the worst call-stack depth. A load address is where bytes are stored initially, a run address where they are used.
+
+**E1. RAM budget.** SRAM=32 KiB, static objects 6 KiB, two task stacks each 3 KiB, DMA buffers 4 KiB. Remainder=32−6−6−4=16 KiB before heap and OS metadata. Allocate margin for alignment, ISR stack, metadata and worst-case stack usage. High-water observations complement static analysis but a short test may miss deep paths.
+
+**New worked budget:** 64 KiB SRAM, .data 2 KiB, .bss 10 KiB, application tasks 14 KiB, interrupt/main stack 2 KiB, DMA buffers 8 KiB, RTOS objects 3 KiB, optional bounded heap 8 KiB. Total reserved 47 KiB, remainder 17 KiB. Count heap separately only if not already included in .bss (common static RTOS heap arrays appear there). Validate with map and stack instrumentation; this table is a teaching model.
+
+For a built target, inspect its map file, section summaries and symbols. Example GNU cross-tool commands (replace the toolchain and ELF path with your actual build, not host executable):
+
+```sh
+arm-none-eabi-size firmware.elf
+arm-none-eabi-objdump -h firmware.elf
+arm-none-eabi-nm --size-sort firmware.elf
+```
+
+Do not infer MCU peripheral addresses from Raspberry Pi or Mac address maps. Read the specific MCU reference manual.
+
+<a id="ese-arch-03"></a>
+
+### 18. Ping-pong DMA and explicit buffer ownership
+
+```mermaid
+sequenceDiagram
+    participant S as Sensor
+    participant D as DMA
+    participant B as Buffer A/B
+    participant W as Worker
+    S->>D: Samples
+    D->>B: Fill A
+    D-->>W: A complete
+    D->>B: Fill B
+    W->>B: Read A
+    W-->>B: Release A
+    D->>B: Reuse A only if ownership returned
+```
+
+**E2.** 200 samples/s, 32 records per buffer, eight bytes/record. Fill time 32/200=160 ms. Two buffers contain 512 data bytes. While B is being filled, worker must finish A before it is required again. A worker requiring 180 ms may conflict with the next DMA cycle; low average runtime does not prove worst-case safety.
+
+Define a buffer state contract: FREE → FILLING → READY → PROCESSING → FREE. Only the DMA owns FILLING; the worker owns PROCESSING. A producer reaching a non-FREE buffer follows an explicit rule: stop sampling with recorded gap when hardware permits, discard with monotonic counters, or use additional bounded buffers. Do not overwrite while read ownership is active. For some hardware fixed circular DMA cannot stop immediately; meet the deadline or choose a supported safe strategy.
+
+If DMA and CPU caches are not hardware coherent, the platform may require cache clean/invalidate with aligned memory ranges, barriers and ownership transitions. Incorrect maintenance can damage adjacent unrelated data if sharing a cache line. Use vendor docs or OS DMA API, not portable-C guesses. A CPU using stale cached data is possible even if physical RAM was updated correctly.
+
+**New design example:** A producer emits 200/s; a worker may be unavailable for 0.8 s. At least ceil(160)=160 arriving samples need storage during this pause, plus any prior backlog, burst and boundary/metadata margin. At eight bytes each, incoming samples alone need 1280 bytes. A system whose average worker rate is below producer rate cannot solve indefinite overload just by adding finite RAM.
+
+<a id="ese-arch-04"></a>
+
+### 19. Interface throughput and latency budgets
+
+| Interface | Typical use | Read before designing |
+| --- | --- | --- |
+| UART | Console or serial module | Baud, frame bits, flow control |
+| SPI | Flash, display, sensor | CPOL/CPHA, chip select, bit order, max clock |
+| I²C | Shared low/moderate-rate sensor bus | Address width, ACK, repeated START, pull-ups, clock stretching |
+| Timer/PWM | Periodic sampling and output | Source clock, divider, reload, duty and update timing |
+
+**E3.** UART at 115200 baud with 8N1 uses ten line bit periods per data byte. Ideal payload limit 11,520 bytes/s before gaps and framing. For a 24-byte payload at 9600 baud, ideal time=24×10/9600=25 ms.
+
+I²C ideal 400 kHz read two bytes with register pointer write: address W, register, address R, data1, data2. Each costs eight bits plus ACK/NACK bit, total 45 clocks =112.5 µs; exclude START/STOP constraints, clock stretching, retries, bus contention and driver time.
+
+```mermaid
+sequenceDiagram
+    participant M as I2C controller
+    participant T as Target
+    M->>T: START, address plus write
+    T-->>M: ACK
+    M->>T: Register pointer
+    T-->>M: ACK
+    M->>T: Repeated START, address plus read
+    T-->>M: ACK
+    T->>M: First data byte
+    M-->>T: ACK
+    T->>M: Second data byte
+    M-->>T: NACK, STOP
+```
+
+This is a representative register read, not a universal sensor protocol. Confirm actual sensor datasheet sequence, including whether reading register(s) causes side effects.
+
+**Lab scope for real board bring-up:** Verify supply and GND, correct I/O voltage and wiring, idle levels, clock and select; then decode a bus transaction and device identity, check driver errors, and measure repeated latency. One valid exchange is not evidence of reliability. Inject a supported NACK/timeout scenario and verify recovery and error counts without unbounded retries. See [Embedded System Design](ESE_Core/01_Embedded_System_Design.md) for driver details.
+
+<a id="ese-arch-05"></a>
+
+### 20. Partition CPU, DSP, FPGA and NPU work
+
+Control path selects operations; datapath carries out operations and moves data. A repeating per-element transform might benefit from vector/DSP operations or a pipelined FPGA. Small batches may not justify transfers or accelerator startup.
+
+**E4.** FPGA pipeline at 50 MHz, latency eight cycles, initiation interval one cycle, no stalls. Each period is 20 ns. First item latency=160 ns. One hundred items: last input arrives 99 cycles after first; output at cycle 107, or 2.14 µs from first input. Steady-state rate=50 million records/s under these assumptions. Valid/ready backpressure and clock-domain crossings change timing. Review [programmable logic](Logic_Design.md) for timing and handshake implementation.
+
+**New accelerator budget:** CPU kernel 2.5 ms per frame. Accelerator compute=0.5 ms, setup=0.6 ms, transfer in/out=0.8 ms total, no overlap. Total accelerator path=1.9 ms (only 1.32× end-to-end kernel speedup, not 5×). Measure energy and numerical behavior too; compression, quantization and memory traffic may alter accuracy.
+
+<a id="ese-arch-06"></a>
+
+### 21. From schematic to evidence
+
+Do bring-up in small steps: confirm rails, reset/clock, minimal debug output, one peripheral, then integration. Define measurable pass conditions and observability before selecting hardware.
+
+| Document or artifact | Question it answers |
+| --- | --- |
+| Datasheet | Electrical limits, pins, capabilities and variants |
+| Reference manual | Register semantics and peripheral behavior |
+| Errata | Known silicon issues and applicable revisions |
+| Schematic | Board-level wiring and power paths |
+| Driver/HAL documentation | Software contract, options and errors |
+| Logic-analyzer or oscilloscope capture | What signals and timings occurred under recorded conditions |
+| Linker map | Static placement and symbol size |
+| Trace/log report | Which version/workload produced which observations |
+
+A portfolio project should record board and MCU model, revision, toolchain, source commit, firmware image checksum, reference-manual sections, test inputs, evidence and limits. Host simulation, target compilation, and on-device operation are distinct evidence levels.
+
+## Part IV — Practical labs, exercises and references
+
+<a id="org-10"></a>
+<a id="arch-10"></a>
+
+### 22. Lab 3 — benchmark row-major order without assuming a speedup
+
+Save the following as layout_bench.c on a POSIX host. It allocates a row-major matrix, initializes deterministic values, warms both traversal orders, alternates the order over five repeats, compares results, and prints elapsed monotonic wall-clock time. It is an educational benchmark, not a hardware specification. Use moderate matrix sizes first.
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+enum { ROWS = 1024, COLS = 1024, RUNS = 5 };
+static uint64_t sum_row(const uint32_t *a) {
+    uint64_t s = 0;
+    for (size_t r = 0; r < ROWS; ++r)
+        for (size_t c = 0; c < COLS; ++c)
+            s += a[r * COLS + c];
+    return s;
+}
+static uint64_t sum_col(const uint32_t *a) {
+    uint64_t s = 0;
+    for (size_t c = 0; c < COLS; ++c)
+        for (size_t r = 0; r < ROWS; ++r)
+            s += a[r * COLS + c];
+    return s;
+}
+static double now_s(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) {
+        perror("clock_gettime");
+        exit(EXIT_FAILURE);
+    }
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+int main(void) {
+    const size_t n = (size_t)ROWS * COLS;
+    uint32_t *a = malloc(n * sizeof *a);
+    if (!a) return EXIT_FAILURE;
+    for (size_t i = 0; i < n; ++i) a[i] = (uint32_t)(i % 100);
+    uint64_t ref = sum_row(a);
+    if (ref != sum_col(a)) {
+        free(a);
+        return EXIT_FAILURE;
+    }
+    printf("bytes=%zu checksum=%" PRIu64 "\n", n * sizeof *a, ref);
+    for (int k = 0; k < RUNS; ++k) {
+        for (int j = 0; j < 2; ++j) {
+            int col = (k + j) % 2;
+            double t0 = now_s();
+            uint64_t s = col ? sum_col(a) : sum_row(a);
+            double t1 = now_s();
+            if (s != ref) {
+                free(a);
+                return EXIT_FAILURE;
+            }
+            printf("%s %.6f ms\n", col ? "col" : "row", (t1-t0)*1000.0);
+        }
+        // Modify one element between repeats to prevent treating all
+        // iterations as an unchanged matrix; maintain expected sum.
+        ++a[0];
+        ++ref;
+    }
+    free(a);
+    return EXIT_SUCCESS;
+}
+```
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -O2 layout_bench.c -o layout_bench
+./layout_bench
+```
+
+Record machine, OS, compiler/version and flags. The optimizer may transform or vectorize loops, and it may recognize redundant work; inspect emitted assembly or use separate compilation if a timing looks implausibly short. The example compares checksums to detect indexing mistakes, not all possible errors. Exclude allocation and initialization from timing as above; optionally measure complete application elapsed time separately. Do not interpret interpreter overhead in a Python loop as a direct cache timing. Repeat with several sizes, e.g. 16×16, 256×256 and 1024×1024; compare median, minimum and maximum with consistent methodology. Use enough samples for a meaningful p99.
+
+| Record | Fill after measuring |
+| --- | --- |
+| CPU / OS / toolchain / flags | Pending |
+| Matrix size / byte footprint | Pending |
+| Checksum agreement | Pending |
+| Warm-up and run order | Pending |
+| Median, min, max of each order | Pending |
+| Optimizer inspection | Pending |
+| Interpretation and limitations | Pending |
+
+<a id="ese-arch-07"></a>
+
+### 23. Cumulative exercises
+
+Attempt each set before revealing answers. Distinguish model arithmetic from hardware measurements.
+
+**Organization set**
+
+1. Decode 11110110 as signed eight-bit two's complement.
+2. Four-byte array base 0x2000: find element index 5.
+3. Calculate offset/index/tag widths for an 8 KiB direct-mapped cache, 32-byte line, 32-bit address.
+4. Ideal five-stage pipeline, eight instructions: how many cycles?
+5. Why cannot a Raspberry Pi shell directly execute the RV32I assembly fragment?
+6. Encode signed −1 as a 16-bit word and give its little-endian bytes.
+7. A 1 MHz clock, combinational path 950 ns, overhead 80 ns. Can the simplified setup constraint be met?
+8. Trace the assembly sum with zero elements and with [0xffffffff, 1]. What is the return?
 
 <details>
-<summary>答案與推導</summary>
+<summary>Organization solutions</summary>
 
-1. $2\times10^8\times1.5/(2\times10^9)=0.15$ s。
-2. $1/(0.1+0.9/8)=4.706\times$；上限 10×。均忽略額外 overhead。
-3. $2+0.04\times80=5.2$ ns。
-4. Sets=16384/(4×64)=64；offset=6、index=6、tag=20 bits。
-5. Offset=`0x456`；PA=`0x9456`。
-6. min(200,40×2)=80 GFLOP/s。
-7. 不能直接判斷。可能在等待 sensor、network、lock 或排程；先拆解端到端時間。
+1. −10. 2. 0x2014, because 5×4=20. 3. 256 lines; offset 5, index 8, tag 19. 4. 8+5−1=12 cycles. 5. The shell is not an assembler; the Pi 3 CPU is Arm, so use a RISC-V toolchain/emulator and appropriate execution environment. 6. 0xFFFF, bytes FF FF. 7. Period=1000 ns; 950+80=1030 ns exceeds it. No. 8. Zero iterations, no loads, return 0; second case wraps modulo 2³² to 0.
 
 </details>
 
-### 10.4 學習檢核
+**Architecture set**
 
-- [ ] 能用 units 檢查 CPU time、AMAT 與 bandwidth 計算。
-- [ ] 能說明 speedup 使用哪個 baseline。
-- [ ] 能區別 pipeline latency 與 throughput。
-- [ ] 能追蹤 cache 的 index、tag、valid。
-- [ ] 能區別 cache miss、TLB miss、page fault。
-- [ ] 能區別 coherence、consistency、atomicity。
-- [ ] 能提出可重現的實驗，而不預設測試結果。
+1. IC=2×10⁸, CPI=1.5, clock=2 GHz; CPU time?
+2. 90% of original time ideally parallel across eight cores. Speedup and limiting value?
+3. Cache hit time 2 ns, miss rate 4%, additional penalty 80 ns; AMAT?
+4. 16 KiB, four ways, 64-byte lines, 32-bit byte address; sets and field widths?
+5. Page size 4 KiB, VA=0x3456; VPN 3 maps to PPN 9; PA?
+6. Peak 200 GFLOP/s, BW 40 GB/s, intensity two FLOP/byte; upper bound?
+7. Low CPU utilization yet slow alarm; is CPU necessarily too weak?
+8. A 50%-parallel task adds 10% of original time in overhead after acceleration to four workers. New time fraction and speedup?
 
+<details>
+<summary>Architecture solutions</summary>
+
+1. 0.15 s. 2. 1/(0.1+0.9/8)=4.706×, limit 10×. 3. 2+0.04×80=5.2 ns. 4. 64 sets, offset 6, index 6, tag 20. 5. Offset 0x456 gives PA 0x9456. 6. min(200,40×2)=80 GFLOP/s. 7. No; inspect device, lock, network and scheduling waits with timestamps. 8. 0.5+0.5/4+0.1=0.725; speedup≈1.379×.
+
+</details>
+
+**Embedded architecture set**
+
+1. 25 samples/s at 12 bytes each, worker stops 0.8 s. Incoming minimum buffer demand?
+2. 64 KiB SRAM, globals 12 KiB, stacks 16 KiB, buffers 8 KiB: remainder? Is it proof of stack safety?
+3. 9600-baud UART 8N1, 24 payload bytes: transmission time?
+4. Why cannot a Linux Arm executable necessarily run on a Cortex-M board with an Arm core?
+5. A sensor responds correctly once. Design two timing/recovery tests.
+6. Two 48-sample buffers, sampling rate 240/s, 10 bytes/sample. How much total buffer storage and worker time budget between swaps?
+7. A block of 40 records arrives every 200 ms and CPU processing needs 15 ms/block. What's the ideal CPU duty percentage? What else matters?
+8. How would you detect false sharing without assuming it from runtime alone?
+
+<details>
+<summary>Embedded architecture solutions</summary>
+
+1. 20 records, 240 bytes before burst/backlog/metadata margin. 2. 28 KiB; not proof of stack safety because each stack has its own limit and paths. 3. 25 ms ignoring gaps. 4. ISA variant, register width, ABI, loader, runtime, OS and peripheral interfaces can differ. 5. Log latency/jitter across a long normal run; inject NACK/timeout and verify bounded recovery plus error/loss counters. 6. 2×48×10=960 bytes; one fill period=48/240=200 ms, actual guarantee needs scheduling and ownership margin. 7. 15/200=7.5% before ISR, transport and RTOS cost; inspect deadline, power, backlog and jitter. 8. Compare controlled adjacent/separated or per-thread local-counter designs with identical validated workload; use available coherence/performance counters and careful placement. A speed change alone is not proof.
+
+</details>
+
+### 24. Portfolio progression: architecture evidence, not invented claims
+
+- [ ] Trace a small sensor array in C, at least one assembly target, and memory bytes.
+- [ ] Build inspect_bits and cache_trace; add invalid-input and boundary tests.
+- [ ] Write a hardware-independent timing and storage budget for a wearable logger.
+- [ ] Compare two scheduling/buffer architectures using documented assumptions and measured host tests.
+- [ ] Reproduce a row/column benchmark with checksum, flags and raw timing table.
+- [ ] Later inspect a real MCU linker map, startup source and measured stack margin.
+- [ ] Later measure peripheral transactions and record loss statistics on a target board.
+- [ ] Document observed versus modeled values and explicit limitations.
+
+The first five tasks can be done on the Mac without a board. The final two require a supported target or appropriately scoped hardware access. No board results are asserted here.
+
+<a id="org-11"></a>
 <a id="arch-11"></a>
+<a id="ese-arch-08"></a>
 
-## 11. 教材閱讀路線與查核來源
+### 25. Primary sources and reading plan
 
-### 11.1 公開教材怎麼搭配
+Original examples and calculations in this workbook are instructional, with assumptions stated; they are not copied solutions to a paid textbook. For Patterson & Hennessy's *Computer Organization and Design RISC-V Edition*, second edition, the [publisher's catalog](https://shop.elsevier.com/books/computer-organization-and-design-risc-v-edition/patterson/978-0-12-820331-6) maps performance to chapter 1, ISA to chapter 2, arithmetic to chapter 3, processor to chapter 4, memory hierarchy to chapter 5, parallelism to chapter 6 and logic to Appendix A. Consult the actual edition for assigned readings.
 
-| 目標 | 資料 | 使用方式 |
-| --- | --- | --- |
-| 從基礎建立 CPU 概念 | [MIT OCW 6.004](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/) | 先電路、再處理器、管線與記憶體 |
-| 跟著文字筆記自學 | [Cornell CS 3410 Spring 2026](https://www.cs.cornell.edu/courses/cs3410/2026sp/) | 依課表進入 Numbers、Architecture、Caches、VM 等章節 |
-| 看完整公開教科書例子 | [Dive Into Systems](https://diveintosystems.org/book/index.html) | Chapter 5、11、14；使用作者提供的公開版本 |
-| 做有解答的題目 | [MIT 6.004 Tutorial Problems](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/pages/tutorial-problems/) | Pipelining／Caches 題目與 solutions 分開閱讀 |
-| 進階架構 | [MIT 6.5900 Fall 2023](https://csg.csail.mit.edu/6.5900F23/lecnotes.html) | 基礎熟練後讀 L05、L07、L08、L12、L14、L18–19 |
-
-若使用 Patterson & Hennessy 的 *Computer Organization and Design RISC-V Edition*, 2nd edition，本篇效能對應 Ch.1、管線對應 Ch.4、cache 對應 Ch.5、平行處理對應 Ch.6；章名與版次依[出版商公開目錄](https://shop.elsevier.com/books/computer-organization-and-design-risc-v-edition/patterson/978-0-12-820331-6)核對。**沒有把自編題號冒充原書題號，也未宣稱看過付費章節全文。**
-
-### 11.2 查核來源
-
-| ID | 一手來源與查核範圍 |
+| Source | Reading purpose |
 | --- | --- |
-| A1 | [Dive Into Systems, Chapter 5](https://diveintosystems.org/book/C5-Arch/index.html)：ISA 與 microarchitecture；本篇不沿用過度概括的 RISC/CISC 效能斷言 |
-| A2 | [Cornell CS 3410, Performance lecture](https://www.cs.cornell.edu/courses/cs3410/2019sp/schedule/slides/08-performance-notes.pdf)：CPU time、CPI 與效能比較 |
-| A3 | [Cornell CS 3410, Parallel Performance](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/parallel-perf.html)：baseline、量測與 Amdahl |
-| A4 | [Dive Into Systems §14.4.1](https://diveintosystems.org/book/C14-SharedMemory/performance_basics.html)：60/30 秒原例、speedup／efficiency |
-| A5 | [MIT 6.5900 Fall 2023, L05](https://csg.csail.mit.edu/6.5900F23/Lectures/L05.pdf)：管線與 hazard |
-| A6 | [MIT 6.5900 Fall 2023, L08](https://csg.csail.mit.edu/6.5900F23/Lectures/L08.pdf)：分支預測 |
-| A7 | [MIT 6.5900 Fall 2023, L07](https://csg.csail.mit.edu/6.5900F23/Lectures/L07.pdf)：OoO、renaming、exceptions |
-| A8 | [Dive Into Systems §11.4](https://diveintosystems.org/book/C11-MemHierarchy/caching.html)：cache mapping、3C 與 write policies |
-| A9 | [Cornell CS 3410, Caches](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html)：AMAT 與階層 |
-| A10 | [Dive Into Systems, Locality](https://diveintosystems.org/book/C11-MemHierarchy/locality.html)：locality 與資料重用 |
-| A11 | [Cornell CS 3410, Virtual Memory](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/vm.html)：page、VPN／PPN、TLB；本篇補明 kernel 亦可使用 VA |
-| A12 | [Linux Kernel, DMA mapping Guide](https://docs.kernel.org/core-api/dma-api-howto.html)：kernel VA、CPU PA 與 DMA address 的區別 |
-| A13 | [MIT 6.5900 Fall 2023, L12](https://csg.csail.mit.edu/6.5900F23/Lectures/L12.pdf)：cache coherence、protocols 與 sharing |
-| A14 | [MIT 6.5900 Fall 2023, L14](https://csg.csail.mit.edu/6.5900F23/Lectures/L14.pdf)：memory consistency |
-| A15 | [Cornell CS 3410, Atomics](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/atomics.html)：atomic operations 與同步 |
-| A16 | MIT 6.5900 Fall 2023 [L18 Vector Computers](https://csg.csail.mit.edu/6.5900F23/Lectures/L18.pdf)／[L19 GPUs](https://csg.csail.mit.edu/6.5900F23/Lectures/L19.pdf)：資料平行運算 |
-| A17 | [Williams, Waterman & Patterson, Roofline technical report](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html)：operational intensity 與上界模型 |
-| A18 | [Raspberry Pi 3 Model B 官方規格](https://www.raspberrypi.com/products/raspberry-pi-3-model-b/) 與 [Processors documentation](https://www.raspberrypi.com/documentation/computers/processors.html)：Arm 核心與板卡規格 |
-| A19 | [GCC: Volatiles](https://gcc.gnu.org/onlinedocs/gcc/Volatiles.html)：volatile 並非一般記憶體排序屏障；[WG14 N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) §5.1.2.4：C 執行緒與 data races |
+| [MIT OCW 6.004 (Spring 2017)](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/) | Logic through processors and memory |
+| [MIT 6.004 tutorial problems](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/pages/tutorial-problems/) and [Beta documentation](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/resources/mit6_004s09_lab_beta_doc/) | Practice with posted solutions; Beta is its own teaching ISA |
+| [MIT pipelining annotated slides](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c7/c7s1/) | Pipeline timing |
+| [Cornell CS 3410 course notes](https://www.cs.cornell.edu/courses/cs3410/2026sp/) | End-to-end machine organization |
+| [RISC-V RV32I v2.1](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html) and [ELF psABI](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/) | Instruction semantics, encoding and ABI |
+| [WG14 N1570 C11 draft](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) | Language semantics, signed arithmetic, character access, concurrency |
+| [GCC volatile documentation](https://gcc.gnu.org/onlinedocs/gcc/Volatiles.html) | Why volatile does not impose general memory ordering |
+| [Dive Into Systems](https://diveintosystems.org/book/index.html) | Public textbook chapters 5, 11, 14 |
+| [MIT 6.5900 Fall 2023 lecture notes](https://csg.csail.mit.edu/6.5900F23/lecnotes.html) | Advanced architecture after foundations |
+| [Roofline report](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html) | Compute and bandwidth limits |
+| [Arm CMSIS Core](https://arm-software.github.io/CMSIS_6/latest/Core/index.html), [startup](https://arm-software.github.io/CMSIS_6/latest/Core/startup_c_pg.html), [NVIC](https://arm-software.github.io/CMSIS_6/main/Core/group__NVIC__gr.html) | Cortex-M processor interfaces and boot |
+| [Linux DMA API HOWTO](https://docs.kernel.org/core-api/dma-api-howto.html) | CPU/device addresses, coherent and streaming DMA |
+| [NXP I²C UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf) | Bus transaction and electrical constraints |
+| [UT Austin serial communication](https://users.ece.utexas.edu/~valvano/Volume1/IntroToEmbSys/Ch9_SerialCommunication.htm) | Serial frames and interrupts |
+| [AMD UG949 clock-domain crossing](https://docs.amd.com/r/2024.1-English/ug949-vivado-design-methodology/Clock-Domain-Crossing) | Safe CDC structures and timing methodology |
+| [Raspberry Pi 3 Model B specifications](https://www.raspberrypi.com/products/raspberry-pi-3-model-b/) and [processor documentation](https://www.raspberrypi.com/documentation/computers/processors.html) | Distinguish concrete Arm targets |
 
-**可信度與界線：** 一手來源仍可能簡化概念或有筆誤。本篇採明確假設並交叉比對；具體 CPU 的時序、cache geometry、memory ordering 或 SIMD 支援，應再查該型號官方手冊。未做實機量測的內容不標示成 benchmark 結論。
+#### Focused reading index
+
+| Original reference ID | Source | Focus |
+| --- | --- | --- |
+| S1 | [MIT OCW 6.004, Spring 2017](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/) | Course structure |
+| S2 | [MIT OCW 6.004 Tutorial Problems, Spring 2009](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/pages/tutorial-problems/); [Beta documentation](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/resources/mit6_004s09_lab_beta_doc/) | Public practice and teaching ISA |
+| S3 | [Cornell CS 3410: Numbers](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/numbers.html) | Two's complement |
+| S4 | [RISC-V RV32I v2.1, 20240411 specification](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html) | RV32I instruction semantics and encoding |
+| S5 | [Cornell CS 3410: Floating Point](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/float.html) | Floating-point and fixed-point representation |
+| S6 | [Cornell CS 3410: Gates & Logic](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/logic.html) | Logic gates |
+| S7 | [Cornell CS 3410: Stateful Logic](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/state.html) | Stateful logic |
+| S8 | [MIT 6.004: Pipelining annotated slides](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c7/c7s1/) | Pipeline timing |
+| S9 | [Dive Into Systems, Chapter 5](https://diveintosystems.org/book/C5-Arch/index.html) | ISA and microarchitecture |
+| S10 | [RISC-V ELF psABI](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/) | Calling conventions |
+| S11 | [Cornell CS 3410: Calling Conventions](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/asm-call.html) | Stack and procedure calls |
+| S12 | [Cornell CS 3410: CPU Architecture](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/arch.html) | CPU datapath |
+| S13 | [MIT 6.5900 Fall 2023, L05](https://csg.csail.mit.edu/6.5900F23/Lectures/L05.pdf) | Hazards and forwarding |
+| S14 | [Dive Into Systems §11.1](https://diveintosystems.org/book/C11-MemHierarchy/mem_hierarchy.html) | Memory hierarchy |
+| S15 | [Cornell CS 3410: Caches](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html) | Cache mapping |
+| S16 | [Dive Into Systems §11.4.1](https://diveintosystems.org/book/C11-MemHierarchy/caching.html) | Read trace |
+| S17 | [Linux Kernel: Dynamic DMA mapping Guide](https://docs.kernel.org/core-api/dma-api-howto.html) | DMA mapping and synchronization |
+| S18 | [Cornell CS 3410: Interrupts](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/interrupt.html) | Interrupts |
+| S19 | [Elsevier: COD RISC-V, 2nd edition](https://shop.elsevier.com/books/computer-organization-and-design-risc-v-edition/patterson/978-0-12-820331-6) | Edition and public chapter list |
+| S20 | [WG14 C11 committee draft N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) | C arithmetic, object representation and aliasing |
+| A1 | [Dive Into Systems, Chapter 5](https://diveintosystems.org/book/C5-Arch/index.html) | ISA and microarchitecture |
+| A2 | [Cornell CS 3410, Performance lecture](https://www.cs.cornell.edu/courses/cs3410/2019sp/schedule/slides/08-performance-notes.pdf) | CPU performance equation |
+| A3 | [Cornell CS 3410, Parallel Performance](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/parallel-perf.html) | Parallel performance and measurement |
+| A4 | [Dive Into Systems §14.4.1](https://diveintosystems.org/book/C14-SharedMemory/performance_basics.html) | Speedup and efficiency |
+| A5 | [MIT 6.5900 Fall 2023, L05](https://csg.csail.mit.edu/6.5900F23/Lectures/L05.pdf) | Pipelining and hazards |
+| A6 | [MIT 6.5900 Fall 2023, L08](https://csg.csail.mit.edu/6.5900F23/Lectures/L08.pdf) | Branch prediction |
+| A7 | [MIT 6.5900 Fall 2023, L07](https://csg.csail.mit.edu/6.5900F23/Lectures/L07.pdf) | Out-of-order execution and renaming |
+| A8 | [Dive Into Systems §11.4](https://diveintosystems.org/book/C11-MemHierarchy/caching.html) | Caching and write policies |
+| A9 | [Cornell CS 3410, Caches](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html) | AMAT and cache hierarchy |
+| A10 | [Dive Into Systems, Locality](https://diveintosystems.org/book/C11-MemHierarchy/locality.html) | Locality |
+| A11 | [Cornell CS 3410, Virtual Memory](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/vm.html) | Virtual memory and translation |
+| A12 | [Linux Kernel, DMA mapping Guide](https://docs.kernel.org/core-api/dma-api-howto.html) | CPU and DMA addresses |
+| A13 | [MIT 6.5900 Fall 2023, L12](https://csg.csail.mit.edu/6.5900F23/Lectures/L12.pdf) | Coherence |
+| A14 | [MIT 6.5900 Fall 2023, L14](https://csg.csail.mit.edu/6.5900F23/Lectures/L14.pdf) | Memory consistency |
+| A15 | [Cornell CS 3410, Atomics](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/atomics.html) | Atomic operations |
+| A16 | [L18 Vector Computers](https://csg.csail.mit.edu/6.5900F23/Lectures/L18.pdf); [L19 GPUs](https://csg.csail.mit.edu/6.5900F23/Lectures/L19.pdf) | Vector processors and GPUs |
+| A17 | [Williams, Waterman & Patterson, Roofline technical report](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html) | Operational intensity and performance bound |
+| A18 | [Raspberry Pi 3 Model B](https://www.raspberrypi.com/products/raspberry-pi-3-model-b/); [Processors documentation](https://www.raspberrypi.com/documentation/computers/processors.html) | Board specifications and cores |
+| A19 | [GCC: Volatiles](https://gcc.gnu.org/onlinedocs/gcc/Volatiles.html); [WG14 N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) | Volatile and C data races |
+
+Use open-course exercises with their own assumptions and processor conventions. Check the exact target's current reference manual and errata before relying on particular timing, cache, power or memory-ordering behavior. Last review: December 2026.
