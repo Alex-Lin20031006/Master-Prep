@@ -570,3 +570,18 @@ Patterson & Hennessy, *Computer Organization and Design RISC-V Edition*, **2nd e
 | S20 | [WG14 C11 committee draft N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)：§6.5 p5、p7，算術結果不可表示與 character-type 存取物件表示 |
 
 **查核界線：** 公開課程也會使用簡化模型。遇到差異時，先核對 ISA、版本、位寬與題目假設；涉及特定硬體行為，再以該處理器的官方手冊為準。
+
+## 補充練習｜同一陣列，在 C、ISA 與 memory bus 各是什麼？
+
+原創跨層例 O13：假設 byte-addressed RV32I、a 為 uint16_t 陣列，base=0x2000，a[0]=0x1234、a[1]=0x5678，little endian，沒有額外 padding。存放順序：
+
+| Address | Byte | 含義 |
+| --- | --- | --- |
+| 0x2000 | 0x34 | a[0] 低 byte |
+| 0x2001 | 0x12 | a[0] 高 byte |
+| 0x2002 | 0x78 | a[1] 低 byte |
+| 0x2003 | 0x56 | a[1] 高 byte |
+
+C 的 a[1] 對應 base+1×2。若 base 在 x10，RV32I 可用 lhu x11,2(x10) 讀取 unsigned halfword（此處位址依 2-byte 對齊）。結果 x11=0x00005678。若用 lb 只讀某一 byte，結果和 16-bit 元素不同；不要混淆 pointer arithmetic 的單位與 machine instruction offset 的單位。
+
+練習：a[2] 的位址是多少？答 0x2004（只有當陣列至少有三筆才能讀）。C 中的 sizeof 可用在真正陣列，傳入函式後要另給元素數；見 [C 指標](C_Programming_and_Debugging.md) §4。指令語義查 [RISC-V ISA spec](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html)，不把此例當 M2 或 Cortex-M 原生指令。
