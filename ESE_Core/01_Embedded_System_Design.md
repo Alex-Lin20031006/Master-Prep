@@ -205,3 +205,18 @@ Watchdog 只在有意義的健康條件滿足時餵食。若獨立 thread 不管
 | D5 | [UT Chapter 10](https://users.ece.utexas.edu/~valvano/Volume1/E-Book/C10_FiniteStateMachines.htm) | Table 10.2 公開教材原例 |
 
 數值例題為自編；計算已由 `examples/check_models.py` 交叉驗證。完整硬體專案仍為 planned。
+
+## 7. 實作深化｜先核對周邊 transaction，再寫 driver
+
+使用 [新架構筆記](08_Embedded_Systems_Architecture.md) §2–4 與 [電學](../Electronics_and_Signals.md) §2–4，先分辨 MCU reset、UART/I²C/SPI 的實際波形／時間，再選讀開發板手冊。
+
+**原創例 D7：** 模擬一個 I²C 讀取交易：寫 address W、register pointer、repeated START、address R、兩個 data bytes。若 400 kHz 且每個 byte 8 data＋1 ACK/NACK clock，純時鐘需 45 / 400000 = 112.5 µs。時序尚不含 START/STOP stretch 或軟體耗時。如下表，真實 device 若流程不同，以 datasheet 為準。
+
+| 問題 | Log/trace 要記什麼 |
+| --- | --- |
+| 正常讀取 | device ID、address、length、timestamp |
+| NACK | 哪一階段失敗、是否有限重試 |
+| Timeout | 最長等待、錯誤回傳、恢復流程 |
+| 讀到舊資料 | data ready / sequence、取樣間隔 |
+
+Host lab 不需要接線：寫 fake adapter 依指定序列回傳 OK、NACK、TIMEOUT，核心驗證錯誤不解讀成正常值；記錄 retry count 與失敗後的 state。此題為設計練習，未做實體 I²C 探測。來源 [NXP UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)、[Arm CMSIS-Core](https://arm-software.github.io/CMSIS_6/latest/Core/index.html)。
