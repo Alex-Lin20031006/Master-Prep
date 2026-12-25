@@ -23,7 +23,8 @@ Begin with [Computing Foundations, C/C++ and Firmware Development](C_Programming
 | 9 | [Low-Power Embedded Design, Power Delivery and PCB Signal Integrity](ESE_Core/05_Low_Power_Embedded_Design.md) | Model energy, sleep and wake costs, electrical constraints and PCB considerations |
 | 10 | [Verification, Reliability and Reproducible Engineering](ESE_Core/09_Verification_and_Reliability.md) | Specify test criteria, check invariants and report limitations |
 | 11 | [Wearable Systems, Embedded AI and Computer Vision](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md) | Analyze motion and optical signals, inference, data quality and embedded trade-offs |
-| 12 | [Graduate Curriculum and Advanced Elective Foundations](ESE_Core/11_Graduate_Curriculum_and_Electives.md) | Connect fundamentals to coursework, compiler construction, scale and formal methods |
+| 12 | [Applied Mathematics and Digital Signal Processing](Applied_Mathematics_and_DSP.md) | Derive calibration, discrete filters, spectral features and synthetic estimation; quantify uncertainty |
+| 13 | [Graduate Curriculum and Advanced Elective Foundations](ESE_Core/11_Graduate_Curriculum_and_Electives.md) | Connect fundamentals to coursework, compiler construction, scale and formal methods |
 | Practice | [Mac-First Portfolio Projects](ESE_Core/Projects.md) | Plan nine projects including an optional wearable capstone; build and verify one at a time |
 | Language | [Technical English Vocabulary and Phrases](Technical_English_Vocabulary_and_Phrases.md) | 144 specialized terms and natural academic/workplace expressions, English definitions, usage and distinctions |
 
@@ -42,6 +43,7 @@ flowchart TD
     R --> W["Wearable and embedded AI"]
     I --> W
     E --> W
+    Math["Applied math and DSP"] --> W
     V["Verification and engineering English"] -.-> F
     V -.-> W
     W --> P["Project and research evidence"]
@@ -58,7 +60,7 @@ Use CLion on a Mac for host C/C++ projects. Start with a compiler, CMake, Git, a
 
 ## Reproducible teaching examples
 
-Use the [host verification runner](ESE_Core/examples/run_host_checks.py) to execute the eight standalone Python checks and four standalone C programs in debug/release modes. Optional `--rtl` also runs the Icarus Verilog lab, and `--sanitizers` adds supported host ASan/UBSan checks. Run assertion-based Python scripts without `-O`. These are host/reference checks, not target validation.
+Use the [host verification runner](ESE_Core/examples/run_host_checks.py) to execute the nine standalone Python checks and four standalone C programs in debug/release modes. Optional `--rtl` also runs the Icarus Verilog lab, and `--sanitizers` adds supported host ASan/UBSan checks. Run assertion-based Python scripts without `-O`. These are host/reference checks, not target validation.
 
 ```sh
 python3 ESE_Core/examples/run_host_checks.py
@@ -80,6 +82,7 @@ Additional runnable examples:
 
 ```sh
 # Python 3: standalone models
+python3 ESE_Core/examples/signals/math_dsp.py
 python3 ESE_Core/examples/signals/alias_demo.py
 python3 ESE_Core/examples/signals/feedback_sim.py
 python3 ESE_Core/examples/advanced/expression_parser.py
