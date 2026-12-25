@@ -60,7 +60,7 @@ Use CLion on a Mac for host C/C++ projects. Start with a compiler, CMake, Git, a
 
 ## Reproducible teaching examples
 
-Use the [host verification runner](ESE_Core/examples/run_host_checks.py) to execute the nine standalone Python checks and four standalone C programs in debug/release modes. Optional `--rtl` also runs the Icarus Verilog lab, and `--sanitizers` adds supported host ASan/UBSan checks. Run assertion-based Python scripts without `-O`. These are host/reference checks, not target validation.
+Use the [host verification runner](ESE_Core/examples/run_host_checks.py) to execute the nine standalone Python checks and four standalone C programs and a C++17 program in debug/release modes. Optional `--rtl` also runs the Icarus Verilog lab, and `--sanitizers` adds supported host ASan/UBSan checks. Run assertion-based Python scripts without `-O`. These are host/reference checks, not target validation.
 
 ```sh
 python3 ESE_Core/examples/run_host_checks.py
@@ -104,6 +104,7 @@ Run `python3 filter_comparison.py` from the [signals lab folder](ESE_Core/exampl
 | [check_models.py](ESE_Core/examples/check_models.py) | Numerical examples, response-time analysis, saturating-adder reference cases | Previously executed numerical checks; not RTL simulation |
 | [check_practical_models.py](ESE_Core/examples/check_practical_models.py) | RC, ADC, I2C, UART, moving average, energy, response time and pipeline estimates | Previously executed with Python 3.12 |
 | [host_stats_lab.c](ESE_Core/examples/host_stats_lab.c) | Defensive C17 statistics API; normal, empty, null, length and maximum-value checks | Previously passed GCC 14.2 debug/optimized and host sanitizers |
+| [modern_cpp.cpp](ESE_Core/examples/modern_cpp.cpp) | Fixed-capacity staging and mock exclusive ownership | Host C++17 debug/release; no target access |
 | [firmware_core.c](ESE_Core/examples/firmware_core.c) | Little-endian decoding, overflow guard, bounded FIFO | Single-threaded teaching model, not a driver or lock-free queue |
 
 The [RTL lab](ESE_Core/examples/rtl) was actually simulated with Icarus Verilog 12.0: 65,536 saturating additions, 8,191 sequence-detector streams, 2,018 FIFO test cycles and 2,008 elastic-stage test cycles passed. An intentionally incorrect saturation result failed as expected. The [signals examples](ESE_Core/examples/signals) passed host C/Python tests and generate reproducible synthetic signal comparisons; the [advanced examples](ESE_Core/examples/advanced) check expression parsing, queue conservation and finite ring state exploration. Embedded code blocks in the workbooks have their own evidence and limitations. None of these results establishes FPGA synthesis, static timing closure, board operation or measured device power.
