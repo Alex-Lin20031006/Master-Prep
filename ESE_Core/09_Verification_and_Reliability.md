@@ -1,172 +1,305 @@
-# Verification & Reliability｜韌體測試、可靠性與研究方法
+# Verification, Reliability and Reproducible Engineering
 
-[總覽](README.md) · [C/C++ 實作](../C_Programming_and_Debugging.md) · [實作專案](Projects.md)
+**How to prove what a firmware system does, and know what has not yet been proven**
 
-## 1. 不只寫出能跑的程式，要知道怎樣才叫正確
+[Study guide](README.md) · [C/C++ foundations](../C_Programming_and_Debugging.md) · [Project specifications](Projects.md)
 
-以感測節點為例。「平均值正確」不夠明確：要定義輸入合法範圍、取樣單位、滿緩衝策略、空資料、超時、錯誤回報。需求（requirement）應該能被實際觀察與驗收。
+This notebook connects software testing, firmware fault recovery, measurement, and graduate research. Use it alongside every implementation notebook. A functioning demonstration is useful, but it is not the same as evidence that the system meets its requirements.
 
-~~~mermaid
+## 1. From a requirement to evidence
+
+"The sensor average is correct" is not a testable requirement by itself. Define the legal input domain, units, empty data behavior, capacity, overflow policy, timing, and status reporting. A requirement should refer to observable behavior.
+
+```mermaid
 flowchart TB
- A["需求：可驗收條件"] --> B["設計：狀態、介面、預算"]
- B --> C["實作：可測的模組"]
- C --> D["Unit tests"]
- D --> E["Integration / system tests"]
- E --> F["Hardware / timing evidence"]
- F --> G["結果：已驗證與限制"]
- G -.->|發現差異| B
- classDef step fill:#DCEAFE,stroke:#2563EB,color:#10223D;
- classDef ev fill:#DDF5E9,stroke:#16855D,color:#123528;
- class A,B,C step;
- class D,E,F,G ev;
-~~~
+  A["Requirement with acceptance criteria"] --> B["Design: states, interfaces and budgets"]
+  B --> C["Implementation"]
+  C --> D["Unit tests"]
+  D --> E["Integration and system tests"]
+  E --> F["Hardware and timing evidence"]
+  F --> G["Results and limitations"]
+  G -.->|Discrepancy| B
+  classDef designStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef evidenceStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B,C designStage;
+  class D,E,F,G evidenceStage;
+```
 
-| 名詞 | 中文／白話 |
-| --- | --- |
-| Verification | 有沒有正確地按照規格做？ |
-| Validation | 這個規格是否符合真正需要？ |
-| Unit test | 一小個模組／函式的行為檢查 |
-| Integration test | 兩個以上模組之間的契約與互動 |
-| System test | 完整系統在定義的情境下表現如何 |
-| Regression test | 修改後先前已正確的功能是否仍正常 |
-| Fault injection | 刻意模擬合理錯誤，驗證系統處理 |
-| Traceability | 需求、設計、測試與結果可以互相追溯 |
+| Term | Meaning | Example |
+| --- | --- | --- |
+| Verification | Did we build it according to specification? | Check exact average against known data |
+| Validation | Is the specification appropriate for the actual need? | Does the selected metric reflect the intended activity? |
+| Unit test | Behavior of a small testable module | Statistics calculation |
+| Integration test | Contract between components | Driver status forwarded to an application |
+| System test | Behavior across complete defined scenarios | Recover after a network outage |
+| Regression test | Previously working behavior still works | Re-run a fixed overflow case |
+| Fault injection | Introduce a controlled failure | Mock sensor returns timeout |
+| Traceability | Link requirement, implementation and evidence | Requirement R-003 mapped to test T-003 |
 
-## 2. 從規格到 test cases（自編例）
+### Requirements example
 
-以數值處理器為例：允許 0 到 N 筆資料，0 筆不得計算平均；非法筆數必須拒絕；正確資料須算出結果。若較大型的 API 用 status 區分無資料和錯誤，先約定狀態碼和 output 在失敗時是否保持。
+| ID | Requirement | Acceptance evidence |
+| --- | --- | --- |
+| R-01 | Accept 1–32 valid unsigned 16-bit samples | T01, T02, T06 |
+| R-02 | Reject count=0 and count>capacity | T03, T04 |
+| R-03 | Reject null pointers without accessing them | T05 |
+| R-04 | Preserve output on failure | T07 |
+| R-05 | Retain newest N samples in order | Rolling window property tests |
+| R-06 | Finish each processing operation within its stated deadline on target | Timestamp data on representative workloads |
 
-| ID | 要測什麼 | Input | Expected |
+The last requirement cannot be satisfied by testing the host executable alone. A requirements-to-test matrix reveals untested behaviors and avoids conflating different evidence.
+
+## 2. Design tests from the contract
+
+| ID | Case | Input | Expected result |
 | --- | --- | --- | --- |
-| T01 | Nominal 正常 | 100,104,98,103 / 4 | avg 101.25 |
-| T02 | Singleton 邊界 | 100 / 1 | avg 100 |
-| T03 | Empty | count 0 | 明確 EMPTY 或 false，不能除零 |
-| T04 | Invalid length | capacity 4, count 5 | 拒絕，不讀陣列 |
-| T05 | Null argument | ptr NULL | 回錯誤，不解參照 |
-| T06 | Overflow boundary | 最大單樣本值 × 最大數量 | 使用足夠寬 sum |
-| T07 | Failure contract | 先成功再給非法資料 | 遵守已定義輸出不改變的規格 |
+| T01 | Nominal | 100,104,98,103 | mean 101.25 |
+| T02 | Singleton | 100 | mean 100 |
+| T03 | Empty | count=0 | Explicit EMPTY or false; no division |
+| T04 | Invalid length | count=5, capacity=4 | Reject before accessing array |
+| T05 | Null | Null input or output pointer | Failure |
+| T06 | Numeric boundary | Max sample × max count | Sufficiently wide total |
+| T07 | Failure contract | Valid call, then invalid call | Output remains as specified |
 
-可執行示例：[host_stats_lab.c](examples/host_stats_lab.c)。程式用 CHECK 宏回傳非零 exit code，測試在 debug 和定義 NDEBUG 的 optimized 設定皆執行。練習：在自己的程式中為每個 case 寫獨立 test，不直接複製參考答案；每次測試失敗記錄輸入、實際輸出和預期輸出。
+Read and run the [host_stats_lab.c](examples/host_stats_lab.c) reference from the root:
 
-~~~sh
+```sh
 cc -std=c17 -Wall -Wextra -Wpedantic -Werror -g -O0 ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_lab
 /tmp/host_stats_lab
-~~~
+cc -std=c17 -Wall -Wextra -Wpedantic -Werror -O2 -DNDEBUG ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_release
+/tmp/host_stats_release
+```
 
-**測試常見誤解：** 若測試僅重複執行實作的同一公式，即使公式錯誤也可能通過。理想做法是用獨立設計的 reference（手算、已知表格、清楚且簡單的演算法）比較。不要只檢查「程式沒有 crash」，也要檢查資料、單位、行為和錯誤路徑。
+The reference returns a nonzero exit code on failure. Use this to make CI and local test runners observe errors. Distinguish an internal debug assertion from an always-executed test. If assert is disabled by NDEBUG, expressions inside it may not execute. A program that performs all tests only inside assert and then prints PASS can give false confidence.
 
-## 3. Property 與邊界測試
+A repaired example in [firmware_core.c](examples/firmware_core.c) uses a CHECK macro that always evaluates the expression. Verify the negative test harness deliberately:
 
-當輸入太多，不能只靠一兩個數值。先找不變量（invariant）：不管怎麼操作都應為真的條件。
+```sh
+cc -std=c11 -Wall -Wextra -Werror -O0 ESE_Core/examples/firmware_core.c -o /tmp/firmware_debug
+/tmp/firmware_debug
+cc -std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG ESE_Core/examples/firmware_core.c -o /tmp/firmware_release
+/tmp/firmware_release
+cc -std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG -DDELIBERATE_TEST_FAILURE ESE_Core/examples/firmware_core.c -o /tmp/firmware_failure
+/tmp/firmware_failure
+echo $?
+```
 
-| 模組 | Invariant / property |
+The first two runs should print PASS. The deliberate negative build should print FAIL, return 1, and not print PASS. These three cases were verified on a host using GCC 14.2 during this English revision. The third run is intentionally failing; it is not a firmware fault.
+
+### Why independent references matter
+
+When the test computes the exact same complicated formula as the implementation, both can share the same incorrect assumption. Use manually calculated results, simple reference algorithms, known calibration input, or a different implementation. Record units as well as numbers.
+
+A test suite should fail when the implementation is deliberately made incorrect. This is a useful small mutation experiment: introduce one intentional off-by-one error in a local test copy and run the suite. Restore the implementation immediately after confirming the failure. If all tests still pass, examine the gap.
+
+## 3. Boundary, equivalence-class and property testing
+
+Equivalence classes group inputs expected to behave similarly. Boundary testing exercises values adjacent to a decision boundary. For a count from 1 through 32, good values include 0,1,2,31,32,33. If input is signed, include negatives. Test the parse/validation boundary before conversion to unsigned.
+
+| Module | Example invariant or property |
 | --- | --- |
-| Ring buffer | 0 ≤ count ≤ capacity；按照明定 FIFO／overwrite 規則取資料 |
-| Moving average | 在每項有限且正確的數值模型中，均值在 min/max 之間（考量浮點誤差） |
-| Queue | 丟棄事件可被統計；每個接受且處理的有效 ID 不應重複 |
-| State machine | 只允許規格中定義的 transition |
-| Serialization | encode→decode 可還原合法資料；非法長度被拒絕 |
+| Rolling buffer | 0 <= count <= capacity, correct logical order |
+| Moving average | For finite bounded values, mean is in [min,max], subject to floating-point tolerance |
+| Queue | Accepted and processed event IDs are not duplicated in the defined contract; lost events are accounted for |
+| State machine | Only specified transitions occur |
+| Serialization | Decoding a valid encoded record restores its fields; invalid lengths are rejected |
+| Retry logic | Attempts never exceed configured bound for a single event |
 
-**自編例：** Ring buffer N=3（count-based overwrite oldest：有效 3 筆）。依序 push 8,12,15,9，邏輯讀取序應成 12,15,9，不是 9,12,15。空、剛滿、回繞、多次覆寫、讀空是獨立案例；若使用保留一格的 FIFO，容量規則不同，不要混用。
+**Worked rolling-window test.** For capacity 3 and count-based overwrite, push 8,12,15,9. Logical order becomes 12,15,9, not the physical order 9,12,15. Test empty, exactly full, wraparound, repeated overwrites, and invalid samples. A FIFO with one reserved slot uses a different effective capacity.
 
-**練習：** 寫一個每次從 list 重算均值的簡單 reference，再比對 running sum 的輸出。可以用固定 seed 產生假資料；若找到差異，保存 seed、第一個失敗的輸入和步驟。之後每次修改都重跑這個案例。
+### Model-based comparison
 
-## 4. 測試金字塔：host、sim、板實驗如何互補
+Use a simple list reference that retains the latest N values and rescans them to compute sum. Compare the optimized implementation after every operation. Generate sequences with a deterministic seed and preserve failing inputs, the seed, initial state, first failing step, expected output, and actual output.
 
-~~~mermaid
+```python
+from collections import deque
+from itertools import product
+
+def oracle(seq, capacity):
+    result = []
+    q = deque(maxlen=capacity)
+    for x in seq:
+        q.append(x)
+        result.append((len(q), sum(q)))
+    return result
+
+def running_model(seq, capacity):
+    slots = [0] * capacity
+    i = count = total = 0
+    result = []
+    for x in seq:
+        if count == capacity:
+            total -= slots[i]
+        else:
+            count += 1
+        slots[i] = x
+        total += x
+        i = (i + 1) % capacity
+        result.append((count, total))
+    return result
+
+cases = 0
+for cap in range(1, 5):
+    for n in range(7):
+        for seq in product((-2, 0, 3), repeat=n):
+            if oracle(seq, cap) != running_model(seq, cap):
+                raise RuntimeError((cap, seq))
+            cases += 1
+print(f"PASS: {cases} sequence/capacity pairs")
+```
+
+Expected pairs: 4 × (1+3+9+27+81+243+729) = 4372. This finite exhaustive model check supports only these capacities and input sequences; it does not prove the full C implementation or concurrent behavior. Generalize by checking your real C implementation via a test interface, including rejected values and fixed-width arithmetic.
+
+## 4. Layered testing: host, simulation, hardware and field
+
+```mermaid
 flowchart BT
- U["大量快速 host unit tests<br/>純 C、Python reference"] --> M["integration tests / simulation<br/>fake driver、protocol framing、RTOS 模型"]
- M --> H["Hardware-in-the-loop<br/>真 board + controllable stimuli"]
- H --> F["整體情境驗證<br/>電力、時間、恢復、環境"]
- classDef a fill:#DBEAFE,stroke:#2563EB,color:#10223D;
- classDef b fill:#DCFCE7,stroke:#15803D,color:#123528;
- classDef c fill:#FFF0D8,stroke:#C17C12,color:#4B3311;
- class U a;
- class M b;
- class H,F c;
-~~~
+  A["Many fast host unit tests"] --> B["Integration and simulation"]
+  B --> C["Hardware-in-the-loop"]
+  C --> D["System and field testing"]
+  classDef hostStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef middleStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  classDef hardwareStage fill:#FEF3C7,stroke:#B45309,color:#452B12;
+  class A hostStage;
+  class B middleStage;
+  class C,D hardwareStage;
+```
 
-| 層級 | 可發現 | 不能保證 |
+| Layer | Can reveal | Does not guarantee |
 | --- | --- | --- |
-| Host test | 運算、邊界、資料契約、某些記憶體問題 | MCU 時序、週邊實際行為 |
-| Protocol/OS simulation | I/O 錯誤路徑、事件序 | 實體線路、硬件限制 |
-| RTL simulation | 功能與指定時序模型行為 | place/route 後的 STA、異步亞穩態實際 MTBF |
-| HIL | 真板對可控輸入反應 | 任何未測過環境與所有輸入 |
-| Field test | 真實使用模式 | 全部未來狀況，尤其稀有故障 |
+| Host test | Arithmetic, input boundaries, protocol parsing, some memory errors | Physical MCU timing or peripheral behavior |
+| Mock/simulator | State transitions, injected errors, interface ordering | Signal integrity or target limitations |
+| RTL simulation | Logic behavior in simulation | Post-route timing or physical metastability rate |
+| Hardware-in-the-loop (HIL) | Board response to controlled stimuli | Every environment and input |
+| Field test | Actual usage behavior | All rare or future failures |
 
-Zephyr Ztest 提供 assertion 和 test suite 結構，Twister 可安排不同配置／平台測試。先有純 C 的需求再學框架，不需要第一天就安裝整套 SDK。LLDB／ASan 是除錯工具，不是規格驗收本身。
+A mock replaces a component with controllable behavior. A fake may have a simplified working implementation. An emulator models a target platform. Choose the simplest layer capable of revealing the failure you care about. The names do not guarantee test fidelity: document what has been modeled.
 
-## 5. Firmware 的錯誤與恢復
+Zephyr Ztest offers test suites and assertions; Twister can exercise different configured platforms. First write a clean C function and independent tests, then adopt the relevant framework instead of learning the entire SDK before implementing anything.
 
-| 失敗場景 | 設計選項 | 測試與記錄 |
+### Example: driver fault simulation
+
+Define an acquisition result as either a valid sample or an explicit timeout/invalid-data status. Feed a mock driver a series of success, timeout, timeout, success. A policy that permits two bounded retries should not spin forever. Verify retry count, that no failed reading is passed to the statistics routine, and that a later success can restore normal operation. On a board, verify actual timeout behavior using documented safe stimuli and instrumentation.
+
+## 5. Fault handling and recovery
+
+| Failure | Design option | Evidence |
 | --- | --- | --- |
-| Sensor timeout | bounded retry / report error | 設計連續 1、3 次失敗的測試 |
-| Queue full | 明確掉資料或背壓策略 | 記 dropped count，驗證次序 |
-| Clock 長時間 drift | timestamp 與同步策略 | 量測間隔和偏差，不只平均 |
-| Watchdog reset | 開機狀態復原與 reset cause 報告 | 受控測試；不要用看門狗掩蓋 bug |
-| 權限或通訊失敗 | 跳入可恢復的安全狀態 | 確認不死鎖、不無限重試 |
-| 更新不完整 | 驗證、fallback/rollback | 僅在開發板、備份與可控供電下做 |
+| Sensor timeout | Bounded retry and explicit status | One/three consecutive mocked failures |
+| Queue full | Declared loss or backpressure policy | Dropped count and sequence continuity |
+| Clock drift | Timestamp and synchronization policy | Interval distribution and offset |
+| Watchdog reset | Recover state and report reset cause | Controlled board test; avoid masking bugs |
+| Access or communication failure | Recoverable safe state | No deadlock or infinite retry |
+| Interrupted device update | Authenticity checks, recovery and authorized fallback | Controlled board, backup and safe power setup |
 
-小型 FMEA（Failure Modes and Effects Analysis）示意：
+Failure Modes and Effects Analysis (FMEA) connects failure, effect, detection, mitigation and evidence. A small illustrative table:
 
-| Failure mode | Effect | Detection | Mitigation | Evidence |
+| Failure mode | Effect | Detection | Mitigation | Test |
 | --- | --- | --- | --- | --- |
-| ADC 未回報 ready | 沒有新資料 | timeout | 記錄、有限重試 | fake ADC timeout test |
-| Buffer overwrite | 失去量測 | overflow counter | 可預期 drop-oldest | sequence 跳號測試 |
-| 計數器達上限 | 數值錯誤 | 事前範圍檢查 | 足夠寬型別／明示 wrap | max-value 測試 |
+| ADC ready flag never arrives | No new data | Timeout | Bounded retry and error status | Fake ADC timeout |
+| Buffer overwritten | Samples lost | Overflow counter and sequence gap | Explicit oldest-drop policy | Wraparound and sequence tests |
+| Counter approaches max | Incorrect values or undefined operation | Range pre-check | Adequate width or specified modular behavior | Maximum-boundary case |
+| Corrupted saved configuration | Invalid startup parameters | Version and integrity checks | Restore defined safe defaults | Invalid stored record |
 
-這是概念模板，不代表任何認證／醫療／功能安全合規。
+This is an engineering teaching template, not evidence of regulatory, medical-device, or functional-safety compliance. Product safety requirements depend on application and standards.
 
-## 6. Timing 與 Energy：如何測，才可寫在履歷
+### Quantify bounded retry behavior
 
-量測之前，寫清楚 firmware commit、board revision、compiler flags、clock、輸入、電壓、溫度／負載、樣本數、授權使用的量測設定。保存 raw logs 和處理腳本。GPIO pulse 與 logic analyzer 可觀察測量區段；要先確認 marker 本身的 overhead、正確儀器與接地。不可把主機 elapsed time 當 MCU latency。
+A retry scheme starts with a 10 ms wait, doubles up to a 40 ms cap, and permits three waits. Assuming no additional execution or queue delay, the total wait is 10+20+40=70 ms. If a user-facing deadline is 50 ms, this retry plan cannot meet it in the failure case. Either use a shorter policy, asynchronous reporting, or a different failure requirement. Include the initial attempt and processing overhead in a complete analysis.
 
-| Metric | 測試建議 |
+## 6. Timing, energy and measurement methodology
+
+Before testing, record firmware revision, board revision, compiler and flags, clocks, input, supply voltage, temperature/load conditions, sample count, and instrument settings. Preserve raw logs and the analysis script. Use a GPIO marker or appropriate trace facility when measuring on hardware; account for marker overhead, instrument resolution, electrical compatibility and safe grounding. Host elapsed time is not MCU latency.
+
+| Metric | Report |
 | --- | --- |
-| Latency | 同一實驗輸入到輸出的時間，報 min/median/p99/max |
-| Jitter | 相對預期週期的偏差；記 timestamp 及 clock 來源 |
-| Deadline miss | miss count/total，同時記錄 deadline 的定義 |
-| Current / energy | 觀察 active/sleep/transient，記 rail、電壓、儀器與 sampling |
-| Flash/RAM | map file＋配置；stack 峰值另測 |
-| Accuracy | 使用相同資料集、baseline、預先定義指標 |
+| Latency | Event definition, min/median/p99/max, workload |
+| Jitter | Deviation from a defined expected release/interval, clock source |
+| Deadline misses | Number of misses / total and deadline definition |
+| Current/energy | Rail, voltage, active/sleep/transient, sampling and integration method |
+| Flash/RAM | Linker map, target, configuration; separately analyze peak stack |
+| Accuracy | Data distribution, baseline, metric and independent test split |
 
-工程上要區分 estimated（估算）、simulated（模擬）、measured（實測）。例如 p99 latency 1 ms 表示某個實驗中的 99th percentile；不是 WCET bound。估算電池可用時間需要明示理想容量、電壓／電流 rail、溫度、regulator efficiency 及實際可用容量差異。
+**Worked case.** For five sample latencies in ms [1,2,2,3,12], mean=4, median=2, maximum=12. A deadline of 5 ms is violated once: 20% in this five-sample experiment. Do not claim a 20% population failure rate from such a tiny dataset. A p99 estimate from limited samples may be misleading; disclose the percentile method and sample count.
 
-**研究取捨題：** 演算法 A 平均 10 ms，B 平均 8 ms，但 B 最大 40 ms、期限 20 ms。你還不能宣稱 B 整體更好；需比較 deadline miss、輸入分布與最壞時間依據。若做穿戴式感測演算法，再加誤差、每次推論能量和 RAM。
+**Energy example.** Constant 3.3 V and 2 mA for 10 s consumes 3.3 × 0.002 × 10=0.066 J under the assumed rail conditions. Real energy is the integral of voltage times current over time. A regulator and battery change the relationship between load-side energy and battery-side energy; record where measurement occurred.
 
-## 7. 研究閱讀與可重現性
+For algorithm A mean 10 ms, algorithm B mean 8 ms with maximum 40 ms, deadline 20 ms, B cannot automatically be considered preferable. Compare the full latency distribution, deadline miss count, input distribution, and evidence about worst-case execution time. For a wearable algorithm include accuracy, per-inference energy, RAM, and response latency. An observed maximum or percentile is not a formal WCET bound.
 
-看 paper 時先寫五句自己的話：
-1. 問題與使用情境（Why）。
-2. 比較的 baseline、限制、方法（How）。
-3. 輸入／資料集與指標（What）。
-4. 主要結果（用數字＋單位）與適用範圍。
-5. 作者沒有驗證哪些狀況（Limitations）。
+Separate **estimated**, **simulated**, and **measured** values in reports. Never replace a measurement with a theoretical number without labeling the difference.
 
-接著獨立重算一個圖表或做小型 reproduction。若和論文數值不同，記 version、參數、平台差別，別捏造成功。引用 paper 的 bibliographic metadata 與原始連結，自己的例題與原作者內容分開。公開教材、手冊、論文的可讀性不代表可整份轉載。
+## 7. Reproducibility and graduate research
 
-### 小型 study report 模板
+Read a paper and summarize in five points:
 
-~~~text
+1. What problem and setting motivate the work?
+2. What method and baseline are compared, under which constraints?
+3. What inputs/datasets and metrics are used?
+4. What quantitative result supports the main claim?
+5. What settings, cases or limitations are not covered?
+
+Recompute a small result or reproduce a limited experiment. If numbers differ, record version, parameters, dataset, platform and uncertainty rather than manufacturing agreement. Cite bibliographic metadata and source links. Public access does not mean complete redistribution is permitted.
+
+### Study report template
+
+```text
 Question:
 Hypothesis:
 Baseline and experiment:
-Inputs/units:
-Environment and commit:
-Results with sample count:
+Inputs, units and exclusions:
+Environment, toolchain and commit:
+Metric and sample count:
+Results and raw data location:
 Failure cases:
-Limitations:
+Limitations and threats to validity:
 Reproduction command:
-~~~
+```
 
-**作品集英文 prompt：** "How did you test the boundary cases?" 不只回答「I tested everything」；說明正常輸入、空資料、最大長度、錯誤碼及證據。對未完成部分誠實表述 designed/proposed；對主機範例使用 implemented and tested on host。
+For a sound comparison, keep the input set fixed, vary one factor at a time, and repeat where nondeterminism matters. Do not tune on a test set and then call it independent evidence. Record the reason for any excluded run before interpreting the outcome.
 
-## 8. Sources and checks
+### From research to portfolio language
 
-- [Clang ASan](https://clang.llvm.org/docs/AddressSanitizer.html) / [UBSan](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html)：tool 可檢測問題的類型與 runtime 限制。
-- [CMake Testing and CTest](https://cmake.org/cmake/help/latest/guide/tutorial/Testing%20and%20CTest.html)：如何將 test executable 的 exit status 接入 build/test 流程。
-- [Zephyr Ztest](https://docs.zephyrproject.org/latest/develop/test/ztest.html)：嵌入式 test framework、integration、assertions 與 Twister（按使用版本查文件）。
-- [NISTIR 8259A](https://csrc.nist.gov/pubs/ir/8259/a/final)：IoT 產品 security capabilities baseline，對照 device identification/configuration/data protection/update/security state 等；不是合規證書。
-- [AMD UG949 CDC](https://docs.amd.com/r/2024.1-English/ug949-vivado-design-methodology/Clock-Domain-Crossing)：實際 RTL／CDC 的設計與驗證，區分 simulation 和 implementation。
+Use terms that correspond to the evidence:
 
-原創教學範例；C17 host_stats_lab 已在 Linux GCC 14.2 通過 debug 與 optimized build 的測試。RTOS/HIL/真板測試與功耗量測尚屬後續實驗。2026-12-24/25 查驗。
+| Evidence | Honest wording |
+| --- | --- |
+| Requirements only | Designed / proposed |
+| Functional host implementation | Implemented and tested on host |
+| Simulated target behavior | Verified in the stated simulation |
+| Physical measurements | Measured on board revision X under conditions Y |
+| Published independent work | Reproduced the stated subset, with limitations |
+
+Interview prompt: "How did you test boundary cases?" Describe normal, empty, maximum length, rejection status, and actual test results. Instead of saying "I tested everything," explain what was not tested and what evidence you would collect next.
+
+## 8. Practice
+
+1. Why does a test suite with a shared mistaken formula not establish correctness?
+2. An API returns false for count=0. What else should be checked?
+3. Can a host sanitizer pass prove the firmware is memory-safe?
+4. A 99th percentile latency of 1 ms is measured. Does this prove all deadlines longer than 1 ms are met?
+5. In the ring model, how many sequence/capacity pairs were examined, and what does that number not establish?
+6. A retry policy with three 10,20,40 ms waits has a 50 ms deadline. What should be changed?
+7. What metadata is needed to reproduce an energy result?
+
+<details><summary>Answers</summary>
+
+1. Both could make the same error; compare an independent oracle.
+2. No invalid array access or divide-by-zero, the documented output contract, and a valid zero-valued measurement being distinct from no data.
+3. No. It covers supported error classes for executed paths on that environment.
+4. No. Percentiles do not bound the tail or prove WCET.
+5. 4372 pairs. It checks a finite mathematical model; not arbitrary inputs, C overflow, concurrency or hardware.
+6. Revise the bounded timing policy or specify asynchronous failure handling; include processing overhead.
+7. Board, firmware revision, supply rail and voltage, instrument settings, workload, duration, clocks, environment and raw data/analysis procedure.
+
+</details>
+
+## 9. Primary sources and verification status
+
+- [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) and [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html): supported classes of errors and limitations.
+- [CMake Testing and CTest](https://cmake.org/cmake/help/latest/guide/tutorial/Testing%20and%20CTest.html): test executable exit status in build workflows.
+- [Zephyr Ztest](https://docs.zephyrproject.org/latest/develop/test/ztest.html) and [Twister](https://docs.zephyrproject.org/latest/develop/test/twister.html): version-matched embedded testing infrastructure.
+- [NISTIR 8259A](https://csrc.nist.gov/pubs/ir/8259/a/final): foundational IoT security capabilities; not a compliance certificate.
+- [AMD UG949 clock domain crossing](https://docs.amd.com/r/2024.1-English/ug949-vivado-design-methodology/Clock-Domain-Crossing): distinguish CDC design and implementation from simulation.
+- [ACM Artifact Review and Badging](https://www.acm.org/publications/policies/artifact-review-and-badging-current): terminology and research artifact practice.
+
+Original explanatory examples. Previously verified: C17 host statistics in GCC 14.2 debug and optimized builds. During the English revision, the firmware FIFO/decode/overflow test was fixed and verified in debug and optimized NDEBUG modes, including a deliberate failure run. RTOS, physical HIL, target timing and power measurements remain future experiments.
