@@ -275,3 +275,30 @@ assert bfs_distance(g, "A") == {"A": 0, "B": 1, "C": 1, "D": 2, "E": 3}
 - **[DS4] 公開教材遞迴導讀：** [§6.1 BinaryTree](https://www.opendatastructures.org/ods-python/6_1_BinaryTree_Basic_Binary.html) 的 size 遞迴，以空樹 0、非空樹 1+左右大小理解 base case（基底情況）。
 
 查核日期：2026-09-28 UTC。讀完本篇應能比較主要結構、手算小例與說明複雜度條件；不以背完所有程式碼為目標。
+
+## 12. 新增｜嵌入式資料結構：FIFO 與 rolling window 的差別
+
+> [!TIP]
+> 若 C 陣列、pointer、size_t 還不熟，先讀 [C/C++ 實作](C_Programming_and_Debugging.md) §3–6。
+
+Queue 回答「下一個尚未消費的事件是什麼？」；rolling window buffer 主要回答「最近 N 筆資料有哪些？」。兩者都能用 ring 實作，但 overflow 語意不同。
+
+| 設計 | Full 時 | 用途 |
+| --- | --- | --- |
+| FIFO（保留一格 N−1） | 拒絕 push 或等待（依執行環境） | 資料必須依序交付 |
+| count-based rolling window（N） | 覆寫最舊值，寫入索引回繞 | 最新 N 筆均值 |
+| Dynamic list | 依 allocation policy 增長 | 容量不固定；MCU 時間/碎片風險需分析 |
+
+**原創手算例 D12：** capacity 3，初始空，連續寫入 10、20、30、40、50，採 count-based rolling window。每一步紀錄 buffer 的物理布局、下次寫入位置 w、有效筆數與資料順序：
+
+| 寫入 | 物理陣列（0,1,2） | w | count | 最舊→最新 |
+| --- | --- | ---: | ---: | --- |
+| 10 | 10, -, - | 1 | 1 | 10 |
+| 20 | 10, 20, - | 2 | 2 | 10,20 |
+| 30 | 10, 20, 30 | 0 | 3 | 10,20,30 |
+| 40 | 40, 20, 30 | 1 | 3 | 20,30,40 |
+| 50 | 40, 50, 30 | 2 | 3 | 30,40,50 |
+
+w 每次以 (w+1)%N 更新；滿時 w 指下次要被覆寫的最舊位置。例最終加總 120、平均 40。若維護 running sum，滿時先扣除即將被取代的值，再加新值，則每筆 O(1)；若每次重掃 N 個元素則 O(N)。這是單執行緒模型。多個 producer/consumer 需另外設計同步。
+
+練習：不看程式答案，先從空、只一筆、恰好滿、第一次回繞、再覆寫兩次，手算每步期待值；寫 reference 以每次重掃最後 N 筆算 mean。已存在的 [firmware_core.c](ESE_Core/examples/firmware_core.c) 用保留一格的 FIFO，請勿混用兩種容量定義。延伸 [驗證與可靠性](ESE_Core/09_Verification_and_Reliability.md) §3，對所有操作檢查 invariants。來源：原筆記之 [Open Data Structures](https://opendatastructures.org/) 及 [MIT 6.087](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/)，例題自編。
