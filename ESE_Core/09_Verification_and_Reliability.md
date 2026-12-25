@@ -269,7 +269,7 @@ Use terms that correspond to the evidence:
 | Physical measurements | Measured on board revision X under conditions Y |
 | Published independent work | Reproduced the stated subset, with limitations |
 
-Interview prompt: "How did you test boundary cases?" Describe normal, empty, maximum length, rejection status, and actual test results. Instead of saying "I tested everything," explain what was not tested and what evidence you would collect next.
+For any test report, describe normal, empty, maximum-length, and rejected inputs with the actual results. Explain what remains untested and what evidence you would collect next.
 
 ## 8. Practice
 
