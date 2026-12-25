@@ -603,15 +603,16 @@ Before starting the next workbook, explain the design in your own words: why the
 
 ## 14. Sources and learning checklist
 
-- [MIT 6.087 Practical Programming in C](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/): hands-on programming, pointers, memory, and tools. Use current tool documentation for new compiler behavior.
+- [MIT 6.087 Practical Programming in C](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/): hands-on programming, pointers, memory, and tools; [course calendar](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/pages/calendar/) maps the lesson sequence. Use current tool documentation for new compiler behavior.
 - [WG14 N1570 public C11 committee draft](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf): language concepts, expressions, arrays, storage duration and standard library. This is not the text of C17.
-- [SEI CERT C Coding Standard](https://wiki.sei.cmu.edu/confluence/display/c/SEI+CERT+C+Coding+Standard): safe integer, pointer and error handling guidance.
+- [SEI CERT C Coding Standard](https://wiki.sei.cmu.edu/confluence/display/c/SEI+CERT+C+Coding+Standard): safe integer, pointer and error handling guidance; [CERT INT04-C](https://wiki.sei.cmu.edu/confluence/spaces/flyingpdf/pdfpageexport.action?pageId=87152245#page=1) addresses limits on untrusted integer values.
 - [CMake tutorial](https://cmake.org/cmake/help/latest/guide/tutorial/index.html), [LLDB tutorial](https://lldb.llvm.org/use/tutorial.html), [AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html), [UBSan](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html): consult the version applicable to the actual toolchain.
 - [MIT 6.004 Computation Structures](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/): logic and computer structure.
 - [Valvano and Yerraballi, Introduction to Embedded Systems](https://users.ece.utexas.edu/~valvano/Volume1/E-Book/): microcontrollers, I/O and sampling.
 - [OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/): virtualization, concurrency and persistence.
 - [Open Data Structures](https://opendatastructures.org/): data organization and complexity.
-- [Git documentation](https://git-scm.com/doc): version control.
+- [Git documentation](https://git-scm.com/doc) and [Pro Git: recording changes](https://git-scm.com/book/en/v2/Git-Basics-Recording-Changes-to-the-Repository): version control, staging and review.
+- [C++ Core Guidelines](https://github.com/isocpp/CppCoreGuidelines): interfaces, RAII, ownership and resource management.
 - [Mermaid flowchart syntax](https://mermaid.js.org/syntax/flowchart.html): diagrams use descriptive non-reserved class identifiers.
 
 Checkpoints:
