@@ -154,3 +154,18 @@ Mac可用KiCad整理schematic與PCB學習練習，但它不自動替代課堂指
 | L4 | [KiCad macOS官方下載](https://www.kicad.org/download/macos/) | Mac自學EDA工具支持 |
 
 L1–L8為教科書型自編例題，P5尚為planned；沒有實測電池續航或完成PCB認證。
+
+## 7. 實作深化｜電流表格與電池模型
+
+**原創例 P7：** 假設同一 3.0V rail、週期 1000ms，各區段互不重疊。
+
+| state | 電流 mA | 時間 ms | I×t (mA·ms) |
+| --- | ---: | ---: | ---: |
+| Radio active | 9 | 4 | 36 |
+| Compute | 3 | 6 | 18 |
+| Sleep | 0.012 | 990 | 11.88 |
+| Total | — | 1000 | 65.88 |
+
+平均電流 0.06588mA=65.88µA；以理想 120mAh 與恆定電流估算約 1821.49 h（75.9 天）。實際壽命還需 sensor 電源、DC/DC efficiency、radio retry、cold start、battery usable capacity 與電壓限制。若不同 rail 電壓不同，先算 energy，不能只加不同 rail currents。量測至少記錄量程／取樣頻率及 rail。可使用 [數值檢查](examples/check_practical_models.py) 重算。
+
+延伸：不同 duty cycles 下比較每次有效 service 的 energy，考量 queue backlog 與 latency；最省電但丟資料的方案不一定符合需求。參考 [TI low-power MCU guidance](https://www.ti.com/document-viewer/lit/html/sszta01) 及 [Verification](09_Verification_and_Reliability.md) §6。
