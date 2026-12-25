@@ -1117,7 +1117,7 @@ Mac users can run RTL simulation/lint first via supported Verilator installation
 
 ### 11.5 Self-checking RTL simulation
 
-Extract the four modules above into seq1011.sv, sat_add8.sv, elastic8.sv and fifo4x8.sv (one module per file). Save the following testbench as tb_logic.sv. It checks output only when valid, and reference state uses accepted transfers rather than blindly copying RTL internals. It also models the FIFO's specified conservative full behavior. The deterministic pseudo-random stream is a repeatable stimulus, not random physical behavior.
+All five source files and a runner are available in [the RTL lab folder](ESE_Core/examples/rtl). With Icarus Verilog installed, run `sh ESE_Core/examples/rtl/run_sim.sh` from the repository root. To study or reproduce the lab manually, extract seq1011.sv, sat_add8.sv, elastic8.sv and fifo4x8.sv (one module per file), and save the following testbench as tb_logic.sv. It checks output only when valid, and reference state uses accepted transfers rather than blindly copying RTL internals. It also models the FIFO's specified conservative full behavior. The deterministic pseudo-random stream is a repeatable stimulus, not random physical behavior.
 
 ```systemverilog
 `timescale 1ns/1ps
