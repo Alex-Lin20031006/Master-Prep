@@ -1,5 +1,34 @@
 # Master-Prep
 
+## 2026-12-24/25 Study expansion｜新增先備筆記與實作路線
+
+第一次讀者可先從一支可執行的小程式開始，再走到課堂與研究。原本的七門核心主題、資料結構、邏輯、計算機組織與架構都保留，並新增第二輪練習；下表是新入口，而非取代原本課程路線。
+
+| Study notebook | 核心內容與可驗證成果 |
+| --- | --- |
+| [C / C++ 實作基本功](C_Programming_and_Debugging.md) | 編譯、變數、pointer、memory、Git、LLDB、CMake、自動化測試 |
+| [Electronics & Signals 電學與訊號](Electronics_and_Signals.md) | 分壓、RC、ADC、量化、sampling、filter、fixed point、PI |
+| [Embedded Systems Architecture](ESE_Core/08_Embedded_Systems_Architecture.md) | ARM startup、memory map、I/O transaction、DMA、系統預算 |
+| [Verification & Reliability](ESE_Core/09_Verification_and_Reliability.md) | 需求／測試、invariant、錯誤注入、量測方法、研究紀錄 |
+| [Wearable Systems & Embedded AI](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md) | IMU/光學感測、window、feature、TinyML、BLE、能量與資料隱私 |
+| [Graduate Curriculum & Electives](ESE_Core/11_Graduate_Curriculum_and_Electives.md) | 7 門核心課、catalog 架構課、12 組選修先備、學習成果對照 |
+
+### 實作驗證入口
+
+本次新增兩個獨立、原創的主機教學範例，避免以個人專案或真實量測成果冒充參考練習。
+
+~~~sh
+cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Werror -g -O0 ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_lab
+/tmp/host_stats_lab
+python3 ESE_Core/examples/check_practical_models.py
+~~~
+
+- [C17 host stats lab](ESE_Core/examples/host_stats_lab.c)：資料長度、NULL、單筆、空值、最大累加值，並檢查失敗時保留輸出。
+- [Practical numerical models](ESE_Core/examples/check_practical_models.py)：重算 RC、I²C transaction clocks、ADC、UART、moving average、能量、RTA 與 DMA／pipeline 時間。
+- 此批已以 Linux GCC 14.2（debug 與 optimized）與 Python 3.12 執行，所有新增例題模型檢查通過。不是在個人 Mac、指定 MCU、RF 或 FPGA 硬體上驗證；沒有聲稱完成課程或大型專題。
+
+課程範圍以已查驗公開的 [CU ESE 官方頁](https://www.colorado.edu/ecee/academics/graduate-programs/professional-masters/embedded-systems-engineering-and-internet-things) 和 [ECEN 課程目錄](https://catalog.colorado.edu/courses-a-z/ecen/) 作索引；catalog 與系網的 core list 可能不同，請向 advisor 確認適用規定。開放課程與業界來源逐章列出，所有新增圖表與例題均為原創。未覆蓋課程的正式考綱、所有選修深度或研究領域，後續應對照實際 syllabus。 
+
 ## Beginner-first study edition
 
 Start with [Foundations — Concepts, Vocabulary, and Learning Map](Foundations.md). These notes are organized around the foundations of computing and embedded systems, rather than one project or a particular course syllabus. Read each subject's introductory guide first, then return for worked examples, implementation details, and advanced topics.
