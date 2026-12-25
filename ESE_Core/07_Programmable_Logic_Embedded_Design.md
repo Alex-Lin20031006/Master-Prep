@@ -160,3 +160,17 @@ Mac可先用Verilator做RTL simulation／lint；官方提供macOS安裝途徑。
 | F5 | [Plantz Chapter5](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch5.html) | Example5-a公開原例導讀 |
 
 本次驗證reference arithmetic，沒有宣稱執行新的RTL、合成或STA；P7實作為planned。
+
+## 7. 實作深化｜latency、throughput、backpressure 與 CDC
+
+**原創題 F7：** 50 MHz pipeline 深度 8 cycles，沒有 stall，initiation interval=1。首筆延遲 160 ns、穩態每 20 ns 可接受一筆；若 100 筆，從首筆進入到最後一筆輸出，按該假設 107 cycles=2.14 µs。若 valid/ready 未同時成立，須把 stall 週期算進去。不能混淆 latency 與 throughput。
+
+| 驗證階段 | 能確認 | 無法代替 |
+| --- | --- | --- |
+| Code review | width、reset、state transitions | 完整行為測試 |
+| Testbench | expected/actual waveforms、handshake | STA 與硬體量測 |
+| STA | 已定義 timing constraints 的結果 | asynchronous CDC 安全性 |
+| CDC checker | 結構／跨時脈 paths | 未涵蓋同步假設的功能 |
+| Hardware | 特定 clock、board、load 條件 | 所有未測的環境 |
+
+練習：單 clock stream 依序產生 A、B。當 ready=0 時要保留 data 與 valid；只在正確 handshake 時拿走一筆。畫至少 5 cycles 的 valid/ready/value 及 expected transfer count。異步 clock 需適合的 synchronizer/FIFO；多 bit bus 不可各 bit 無條件獨立同步。參考 [AMD UG949 CDC](https://docs.amd.com/r/2024.1-English/ug949-vivado-design-methodology/Clock-Domain-Crossing) 與 [Verification](09_Verification_and_Reliability.md)。
