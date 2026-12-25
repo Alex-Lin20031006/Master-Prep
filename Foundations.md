@@ -114,3 +114,17 @@ flowchart TD
 - [Open Data Structures](https://opendatastructures.org/)：資料結構、複雜度與實作分析。
 
 本篇例題為自編；後續各篇保留逐項來源。查核日期：2026-09-28 UTC。
+
+## 8. 新增｜從第一個小程式到硬體的橋梁
+
+先走一條真的能完成的路，而不是把各領域當作獨立必修課。使用電腦上的 C17 編譯器處理四筆模擬樣本，驗證非法長度，計算平均值；此時不必先買板。當能解釋陣列、指標與測試，再理解 sensor bus、interrupt 與 RAM 的限制。
+
+| 先做 | 再解釋 | 讀哪一章 |
+| --- | --- | --- |
+| 獨立編譯、執行與 debug | 型別、陣列、scope、生命週期 | [C/C++ 實作](C_Programming_and_Debugging.md) |
+| 量測與單位題 | KCL/KVL、RC、ADC、aliasing | [電學與訊號](Electronics_and_Signals.md) |
+| 畫資料流與時間軸 | 週邊、資料搬運、電力 | [嵌入式系統架構](ESE_Core/08_Embedded_Systems_Architecture.md) |
+| 定義正常與失敗案例 | input/output 契約及測試 | [驗證與可靠性](ESE_Core/09_Verification_and_Reliability.md) |
+| 找出課程先備與延伸 | 個人實作與研究證據 | [課程能力地圖](ESE_Core/11_Graduate_Curriculum_and_Electives.md) |
+
+自編例 F2：一個感測器每 20 ms 產生一筆 12 bytes 的紀錄。每秒 50 筆、600 bytes/s；若希望最多保留 2 秒資料，需要至少 100 筆、1200 bytes（尚未計 metadata）。若斷線更久，系統需明訂滿資料政策。這一個問題同時牽涉單位、array、queue、時間、通訊及記憶體。
