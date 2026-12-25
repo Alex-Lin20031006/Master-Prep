@@ -4,6 +4,8 @@
 
 [Core study guide](README.md) | [Project specifications](Projects.md) | [Repository roadmap](../README.md)
 
+For additional mathematical prerequisites, [Applied Mathematics and DSP](../Applied_Mathematics_and_DSP.md) develops linear algebra, probability, continuous and discrete system models, Fourier analysis, numerical optimization and estimation through worked calculations and a runnable synthetic lab.
+
 ## 1. Where the material fits
 
 The official [CU Boulder ESE program page](https://www.colorado.edu/ecee/academics/graduate-programs/professional-masters/embedded-systems-engineering-and-internet-things), retrieved December 2026, lists seven core choices and twelve numbered elective examples. It describes 30 credits made up of five core courses, two further ESE choices and three open graduate-level electives under its approval rules. Do not infer that each core is individually mandatory or offered every semester. The [degree catalog](https://catalog.colorado.edu/graduate/colleges-schools/engineering-applied-science/programs-study/electrical-computer-and-energy-engineering/electrical-computer-engineering-professional-master-science-msece/) and [ECEN course catalog](https://catalog.colorado.edu/courses-a-z/ecen/) should be checked for the applicable academic year. ECEN 5803 (Mastering Embedded Systems Architecture) appeared in prior catalog/certificate information; it is not in the seven choices on the retrieved departmental page. The [certificate page](https://www.colorado.edu/ecee/academics/graduate-programs/certificates) is a different program requirement source, not automatically a substitute for the degree requirements. Direct catalog page retrieval was unavailable during this review, so no new catalog-specific ruling is inferred.
