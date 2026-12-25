@@ -108,9 +108,9 @@ flowchart LR
   C --- D["index 3<br/>103<br/>0x1006"]
   D -.- E["one-past<br/>0x1008<br/>不能解參照"]
   classDef cell fill:#DBEAFE,stroke:#2563EB,color:#10223D;
-  classDef end fill:#FEE2E2,stroke:#B91C1C,color:#611A1A;
+  classDef boundaryCell fill:#FEE2E2,stroke:#B91C1C,color:#611A1A;
   class A,B,C,D cell;
-  class E end;
+  class E boundaryCell;
 ~~~
 
 | 表達式 | 白話 |
