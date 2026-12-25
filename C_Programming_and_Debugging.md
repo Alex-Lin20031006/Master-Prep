@@ -571,6 +571,126 @@ Expected average: 101.25. Compile with c++ -std=c++17 -Wall -Wextra -Wpedantic m
 
 RAII binds resource lifetime to object lifetime. For example, an object holding a lock releases it when its destructor runs. An explicit closing/completion operation may still be needed if the result of closing must be reported. C++ is not inherently slow, nor are all abstractions free: inspect generated code and measure on the actual target. Avoid assuming an MCU supports exceptions, RTTI, iostream or unbounded heap allocation.
 
+### 11.1 Values, references, pointers and const correctness
+
+C++ uses the same fundamental need for valid storage and object lifetime as C. A value parameter receives its own object (subject to the language's copy/move/elision rules); a reference parameter aliases an existing object. A reference is normally non-null and cannot be reseated, but it still must refer to an object whose lifetime has not ended. A pointer may represent absence with nullptr and can be reseated.
+
+| Declaration | Contract |
+| --- | --- |
+| T value | Own a value; may copy or move at the call boundary |
+| T& value | Borrow a mutable object for the call |
+| const T& value | Borrow without mutating through this reference |
+| T* value | Borrow a possibly absent mutable object, unless contract says otherwise |
+| const T* value | Pointer to a value treated as read-only through this pointer |
+| T* const value | Pointer itself cannot be reseated |
+
+Prefer passing small arithmetic types by value, potentially large read-only objects by const reference, and a mutable reference when mutation is required. A reference-to-const does not guarantee that the underlying object is immutable or synchronized; another alias may modify it. A temporary bound to a local const reference can have its lifetime extended in specific contexts, but returning a reference to a local object is still invalid.
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+
+void calibrate(std::int32_t& sample) {
+    // This demonstration uses a known safe range.
+    sample += 2;
+}
+std::int32_t corrected(std::int32_t sample) {
+    return sample + 2;
+}
+int main() {
+    std::int32_t reading = 8;
+    const auto copy = corrected(reading);
+    calibrate(reading);
+    std::printf("%ld %ld\n", static_cast<long>(copy),
+                static_cast<long>(reading));
+}
+```
+
+Both printed values are 10, but only calibrate modifies reading itself. No general overflow guarantee is implied by the simplistic demonstration. A real calibration API needs specified input/output bounds and possibly saturation.
+
+### 11.2 Classes, invariants and the rule of zero
+
+A class can enforce its representation invariant by controlling modification through public member functions. A fixed-capacity batch should never have count greater than capacity, and reading beyond count should report absence even when allocated storage exists. Private storage helps prevent callers accidentally incrementing count independently.
+
+A constructor establishes the initial state; a destructor ends object lifetime and releases owned resources. Default copy/move/destruction works well for objects that contain standard-library value types and resource handles. Prefer the rule of zero: let those members manage their own resources rather than hand-writing five special member functions. Do not blindly copy an object with raw owning handles, a hardware lock or an exclusive session.
+
+Copying means creating an equivalent separate value according to the type's contract. Moving may transfer resources; std::move itself is a cast that allows move-aware overloads, not an operation that physically copies or moves by itself. A moved-from standard-library object is usually valid but in an unspecified state (unless its type specifies otherwise). Do not assume it is empty. Use the destination, or assign a fresh value to the source.
+
+| Abstraction | Memory ownership | Target considerations |
+| --- | --- | --- |
+| std::array<T,N> | Fixed-size value storage | Capacity known at compile time; stack/static placement still matters |
+| std::vector<T> | Allocating dynamic sequence | Growth may allocate and invalidate views; reserve is not resize |
+| std::unique_ptr<T> | Exclusive owning pointer | Allocating is optional but typical creation uses heap; custom deleters possible |
+| std::shared_ptr<T> | Reference-counted ownership | Counter/storage overhead; cycles; last release timing |
+| std::optional<T> | Optional contained value | Distinguishes absence from valid numeric zero |
+| std::span<T> (C++20) | Non-owning contiguous view | Does not extend lifetime or allocate elements |
+
+For example, a vector of uint16_t with reserve(16) but no push_back still has size zero. Index 0 is not valid until an element exists. std::array<T,N> has N elements immediately. A non-owning view can dangle after a vector reallocates, a function returns its local array, or its owner is destroyed. std::span in C++20 carries length but its ordinary indexing still requires an in-range index. In C++17 use a project-approved view abstraction or explicit pointer/length pairs with checked construction and use.
+
+### 11.3 RAII and explicit error policy
+
+Resource Acquisition Is Initialization binds acquire/release responsibilities to object lifetime. This is useful even in software that deliberately disables exceptions: normal returns, including early error returns, still destroy constructed automatic objects. A failing acquire must not be mistaken for ownership.
+
+```mermaid
+flowchart TD
+    A["Enter scope and attempt acquisition"] --> B{"Acquired?"}
+    B -->|No| C["Report failure; guard owns nothing"]
+    B -->|Yes| D["Use resource"]
+    D --> E{"Operation succeeded?"}
+    E -->|No| F["Return error"]
+    E -->|Yes| G["Return success"]
+    F --> H["Guard destructor releases once"]
+    G --> H
+    C --> I["No release by this guard"]
+```
+
+The guard is not a mutex and does not automatically establish thread safety. It only encodes the resource's ownership contract. Destruction must not throw, and if a close operation has reportable errors, expose an explicit completion API in addition to best-effort cleanup. Avoid global initialization order dependencies and long blocking operations in destructors on constrained targets.
+
+### 11.4 Compile-time abstractions
+
+A function template or class template is a family of definitions parameterized by types or values. The compiler instantiates the specializations used. A template class Batch<T,Capacity> can hold typed values with capacity known at compile time, and static_assert can reject zero capacity or unsupported element types. A constexpr function can be evaluated at compile time when called in a constant-expression context; merely labeling it constexpr does not guarantee that every call happens at compile time. enum class keeps enumerator names scoped and prevents many accidental integer conversions. [[nodiscard]] can warn that a returned status is ignored; callers still need a real error-handling path.
+
+```cpp
+#include <cstddef>
+#include <cstdint>
+enum class Status : std::uint8_t { ok, busy, invalid };
+constexpr std::size_t bytes_for_u16(std::size_t count) {
+    return count * sizeof(std::uint16_t);
+}
+static_assert(bytes_for_u16(16) == 16 * sizeof(std::uint16_t));
+int main() {
+    const Status result = Status::ok;
+    return result == Status::ok ? 0 : 1;
+}
+```
+
+The byte-count example intentionally uses a small compile-time count; for runtime counts, check multiplication against SIZE_MAX before computing the allocation size. Template code can increase flash due to multiple instantiations. Inspect the link map and measured resource use rather than treating all templates as free or expensive by definition.
+
+### 11.5 Checked host example: bounded staging and exclusive resource lifetime
+
+[modern_cpp.cpp](ESE_Core/examples/modern_cpp.cpp) is a standalone C++17 laboratory. It contains a small fixed-capacity batch that rejects overflow rather than overwriting, returns optional values, and keeps size private. A separate mock-session guard acquires a resource, releases it on both success and early failure, and does not release a resource it could not acquire. It deliberately deletes copy/move operations for the exclusive guard.
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Wpedantic -Wconversion -Werror -O0 -g ESE_Core/examples/modern_cpp.cpp -o /tmp/modern_cpp
+/tmp/modern_cpp
+c++ -std=c++17 -Wall -Wextra -Wpedantic -Wconversion -Werror -O2 -DNDEBUG ESE_Core/examples/modern_cpp.cpp -o /tmp/modern_cpp
+/tmp/modern_cpp
+```
+
+The checks run even with NDEBUG. Builds and executions previously passed GCC 14.2 debug, optimized and optimized with -fno-exceptions -fno-rtti. The latter two flags are compiler-specific and illustrative, not a universal embedded C++ configuration. No real bus operation, ISR, timing, or target allocation measurement was performed. The mock is single-threaded. Clearing a batch resets its logical length and does not securely erase the stored bytes.
+
+### 11.6 C++ integration and practical trade-offs
+
+C libraries can be called from C++ using the declarations in their headers, commonly guarded by extern "C" when compiled as C++. This specifies language linkage; it does not make arbitrary C++ object layout safe for transmission or interoperable with C. Do not pass STL objects across an ABI boundary without a defined toolchain/ABI contract. For a binary protocol, serialize fields explicitly rather than transmitting raw object representation with padding and machine-dependent ordering.
+
+Virtual dispatch provides runtime polymorphism; templates provide compile-time polymorphism. A virtual member call may be indirect, and virtual objects may have extra per-object storage. Exact code size, object layout, timing and devirtualization depend on the implementation. A template can reduce runtime dispatch but produce larger code through specializations. For single-purpose firmware, start with simple static composition; introduce abstraction when it improves testability or genuinely represents a variable implementation.
+
+A target policy might permit bounded allocation only during initialization, prohibit exceptions, and require status codes at driver boundaries. Other targets allow these features. Neither policy follows automatically from choosing C++. Write down your intended restrictions, compile using the actual cross-toolchain, inspect size/map output, and measure worst-case execution and stack use. A host test cannot establish any of those target results.
+
+**Exercises:** (1) trace what occurs when a third append fills a three-element batch and a fourth is attempted; size remains three and the fourth is rejected. (2) Explain why optional<uint16_t> distinguishes missing from the valid value zero. (3) Trace an early return with the mock guard: one acquisition and one release. (4) Why delete guard copy? Copying an exclusive owner could release the same resource twice. (5) Design a separately tested interface for a read-only sample view; write a test for an empty view and document caller lifetime obligations.
+
+Further reading: [ISO C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines) for resource management, interfaces and ownership; [WG21 C++ working draft N4971](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2023/n4971.pdf) for the language/library specification vocabulary. The latter is a historical working draft, not a substitute for your exact target compiler's supported standard.
+
 ## 12. Rolling statistics and firmware interfaces
 
 A fixed array stores a finite number of samples. A rolling window retains the most recent N samples and deliberately evicts the oldest when full. A FIFO instead represents events not yet consumed; full means reject, block, or apply a defined loss policy. The difference is a requirement, not an implementation detail.
