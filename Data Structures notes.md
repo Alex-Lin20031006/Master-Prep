@@ -352,7 +352,7 @@ Test empty, one item, exactly full, first wrap, repeated wraps, repeated values,
 
 A monotonic deque stores candidate indices in decreasing value order and discards expired indices. For [2,1,5,3,4] with a window of 3, the maxima are 5,5,5. Insert indices, remove smaller-or-equal trailing values using a stated tie policy, remove any front index outside the current window, then read the front. Each index is inserted and removed at most once: total O(n), amortized O(1) per observation. One insertion may remove several entries, so amortized constant time does not imply a constant worst-case latency.
 
-## 11. Practice and interview questions
+## 11. Practice and worked answers
 
 1. Search for an absent key in 1000 unsorted elements. How many comparisons in the worst case?
 2. Does amortized O(1) append imply every append is constant time?
@@ -379,10 +379,6 @@ A monotonic deque stores candidate indices in decreasing value order and discard
 10. A nominal 50 Hz interval is 20 ms. Ten timestamps can span nine nominal intervals (180 ms); a ten-sample block represents ten sampling periods in a different accounting convention. Jitter or dropped samples can further change the elapsed time. Define the time interval explicitly.
 
 </details>
-
-Interview vocabulary: **contiguous** (adjacent in memory); **amortized** (average across a sequence); **invariant** (property preserved by legal operations); **eviction** (removal to make room); **collision** (keys map to the same bucket); **degenerate tree** (tree loses balanced shape); **traversal** (systematic visit); **deterministic bound** (guaranteed upper limit under stated assumptions).
-
-Practice: "I chose a fixed-capacity ring instead of a growable array because the memory budget is bounded. The window discards the oldest sample, while a FIFO would preserve pending-event order and require an explicit overflow policy."
 
 ## 12. Primary sources and further reading
 
