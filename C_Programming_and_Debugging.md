@@ -1,44 +1,121 @@
-# C / C++ 實作基本功｜從第一支 C 程式到可測試韌體
+# Computing Foundations, C/C++ and Firmware Development
+
+**From your first executable to a tested, maintainable firmware module**
 
 > [!NOTE]
-> 適合已經上過程式設計課、但不熟悉獨立實作的讀者。閱讀時間以自己的吸收速度為準：每次只做一小個任務，先預測結果、執行，再解釋為什麼。這是獨立自學教材，不是 CU Boulder 的正式講義。
+> This independent study notebook assumes you have attended programming classes but may not have built a program on your own. Start on a Mac with CLion; a development board is not required for Chapters 1–11. The material is preparation, not an official CU Boulder course handout. Examples are original unless explicitly attributed.
 
-[學習總覽](README.md) · [共通基礎](Foundations.md) · [嵌入式軟體與 Linux](ESE_Core/03_Embedded_Software_and_Linux.md)
+[Study guide](README.md) · [Data structures](Data%20Structures%20notes.md) · [Reference projects](ESE_Core/Projects.md)
 
-## 1. 先知道今天在做什麼
+## Contents
 
-一個模擬感測器讀到數字，電腦將它存入陣列，再驗證長度、累加、取平均值。第一輪在電腦上實作，不需要開發板。之後把資料來源換成真實感測器，計算與測試的核心仍可以重用。
+1. [Think like a systems engineer](#1-think-like-a-systems-engineer)
+2. [Units and information representation](#2-units-and-information-representation)
+3. [Write, build and run your first C program](#3-write-build-and-run-your-first-c-program)
+4. [Variables, types and numerical reasoning](#4-variables-types-and-numerical-reasoning)
+5. [Control flow, functions and input validation](#5-control-flow-functions-and-input-validation)
+6. [Arrays, pointers and memory](#6-arrays-pointers-and-memory)
+7. [Structured data, bit operations and contracts](#7-structured-data-bit-operations-and-contracts)
+8. [Test a sensor statistics module](#8-test-a-sensor-statistics-module)
+9. [Debugging and toolchain diagnosis](#9-debugging-and-toolchain-diagnosis)
+10. [Modular C, CMake and Git](#10-modular-c-cmake-and-git)
+11. [Modern C++ for embedded development](#11-modern-c-for-embedded-development)
+12. [Rolling statistics and firmware interfaces](#12-rolling-statistics-and-firmware-interfaces)
+13. [Technical English and interview preparation](#13-technical-english-and-interview-preparation)
+14. [Sources and learning checklist](#14-sources-and-learning-checklist)
 
-~~~mermaid
+## 1. Think like a systems engineer
+
+A computer receives input, transforms it with a program, stores the result and produces an output. An embedded computer is part of a larger physical system: a watch, an environmental sensor, or an appliance. The program must meet requirements for time, energy, memory, and behavior when something goes wrong.
+
+```mermaid
 flowchart LR
-  A["輸入 Input<br/>模擬資料或感測器"] --> B["驗證 Validate<br/>範圍、長度、狀態"]
-  B -->|合法| C["處理 Process<br/>累計、濾波、統計"]
-  B -->|非法| D["錯誤或狀態回報"]
-  C --> E["輸出 Output<br/>資料與單位"]
-  F["測試向量 Test cases"] --> B
-  classDef source fill:#DCEAFE,stroke:#2563EB,color:#10223D;
-  classDef logic fill:#DDF5E9,stroke:#16855D,color:#123528;
-  classDef result fill:#FFF0D8,stroke:#B87812,color:#49310A;
-  class A,F source;
-  class B,C logic;
-  class D,E result;
-~~~
+  A["Physical world"] --> B["Sensor and input"]
+  B --> C["Validate"]
+  C --> D["Process"]
+  D --> F["Report or control"]
+  C --> E["Error status"]
+  G["Power and clock"] --> D
+  H["Test vectors"] --> C
+  classDef inputStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef computeStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  classDef outputStage fill:#FEF3C7,stroke:#B45309,color:#452B12;
+  class A,B,H inputStage;
+  class C,D computeStage;
+  class E,F outputStage;
+```
 
-| 階段 | 需要懂的事 | 小成果（不是背語法） |
+Imagine a wrist-worn device with a sample rate of 50 Hz. A sensor produces numerical readings; firmware records them, filters noise, and sends data to another device. Each step has a contract. A sample can be out of range, a queue can fill, communication can fail, and battery energy is finite. These constraints explain why even a small host-side C project is valuable preparation.
+
+| Layer | Question it answers | Example |
 | --- | --- | --- |
-| 1 | Type、variable、for、if、function | 能讀出每次迴圈的值 |
-| 2 | Array、pointer、scope、lifetime | 能解釋值與位址，正確傳入長度 |
-| 3 | Struct、enum、const、fixed-width integers | 為資料與錯誤設計契約 |
-| 4 | Header、source、linker、CMake、debugger | 能建置、找錯、分檔 |
-| 5 | Unit test、boundary cases、regression、Git | 每次修改可驗證與回溯 |
-| 6 | C++ RAII、static storage、templates（入門） | 瞭解 C 與 C++ 不同的資源管理 |
-| 7 | Ring buffer、interrupt、peripheral adapter | 進入 [ESE 實作](ESE_Core/README.md) |
+| Algorithm | What steps solve the problem? | Sum five samples and divide by five |
+| Program | How do we express those steps? | C source code |
+| Instruction set architecture (ISA) | Which operations can the CPU execute? | Load, add, store |
+| Microarchitecture | How are those instructions implemented? | Pipeline, cache, ALU |
+| Circuit | What physical components implement logic? | Gates, flip-flops |
+| Firmware | How does the device operate? | Sample acquisition and status handling |
+| Driver | How does software operate a particular peripheral? | SPI sensor transactions |
+| OS / RTOS | How are shared resources managed? | Tasks, scheduling, synchronization |
+| Protocol | How do systems agree on message meaning? | BLE, MQTT |
+| Verification | What evidence supports correctness? | Test results and measured timing |
 
-## 2. 建置與執行：Terminal 和 IDE 是兩個入口
+Terms: a CPU executes instructions. Registers hold small amounts of state; CPU registers and peripheral control registers have different roles. RAM is usually volatile working memory. Flash retains contents without power and has different write/erase constraints. A bus transfers addresses, data or control. An API describes a software contract; it is not a hardware pinout.
 
-若用 CLion 建立 **C Executable**（C17），主檔為 main.c；CMakeLists.txt 描述建置。若用 macOS Terminal，先確認 clang --version、git --version。CLang 是編譯器，不是 CLion 本身。以下原始教學程式可在有 C17 編譯器的主機執行。
+Learn in three passes: first explain the purpose of a concept aloud; second trace examples on paper; third execute the experiments and evaluate their limitations. Avoid confusing software simulations with physical measurements.
 
-~~~c
+## 2. Units and information representation
+
+A **bit** is either 0 or 1. A byte in the target examples contains eight bits. A bit pattern has no universal meaning: 0101 could mean the unsigned number 5 or a set of enabled switches. An encoding maps information to a pattern; a type constrains the legal values and operations. An address identifies a location, not its contents.
+
+| Representation | Example | Meaning |
+| --- | --- | --- |
+| Decimal | 13 | Base ten |
+| Binary | 1101 | 8 + 4 + 0 + 1 |
+| Hexadecimal | 0xD | One hex digit represents four bits |
+| Signed two's complement | 11111111 in 8 bits | -1 |
+| Unsigned | 11111111 in 8 bits | 255 |
+| Address | 0x1000 | A location, not the number stored there |
+
+For n unsigned bits, the representable range is 0 to 2^n - 1. An n-bit two's complement integer ranges from -2^(n-1) to 2^(n-1)-1. C signed overflow is undefined behavior even on machines that use two's complement. Hardware representation and the C abstract machine are different layers.
+
+| Unit | Meaning | Relationship |
+| --- | --- | --- |
+| Hz | Cycles per second | T = 1/f |
+| ms | Millisecond | 0.001 s |
+| bit/s vs byte/s | Data rate | Eight bits per byte in this model |
+| kB vs KiB | Decimal vs binary capacity | 1000 B vs 1024 B |
+| V, A, Ω | Voltage, current, resistance | V = IR for an ohmic resistor |
+| W, J | Power, energy | P = VI; E = Pt at constant P |
+
+**Worked example F1.** A node produces 20 bytes at 50 Hz. The payload rate is 20 × 50 = 1000 B/s = 8000 bit/s. This excludes headers, retransmissions and other protocol overhead. The sampling period is 1/50 s = 20 ms.
+
+**Worked example F2.** A device emits a 12-byte record every 20 ms. For two seconds of offline buffering, the minimum payload capacity is 100 records × 12 bytes = 1200 bytes. Metadata may increase this. Specify what happens on the 101st record when the network remains offline.
+
+| Concept | What to ask |
+| --- | --- |
+| State | What information must survive between operations? |
+| Event | What change should software react to? |
+| Latency | How long does one request take? |
+| Throughput | How many requests finish per unit time? |
+| Deadline | By when must a result be ready? |
+| Jitter | How much does timing vary? |
+| Concurrency | Can different activities make progress in the same interval? |
+| Parallelism | Can they actually execute simultaneously? |
+
+**Try it:** Find the period of 2 kHz; calculate the energy of a 3 V, 2 mA load running for 5 s; explain whether one CPU switching between two tasks is necessarily executing them in parallel.
+
+<details><summary>Answers</summary>
+
+0.5 ms; 3 × 0.002 × 5 = 0.03 J; no, time-sharing supports concurrency without simultaneous execution.
+
+</details>
+
+## 3. Write, build and run your first C program
+
+Create a C executable project in CLion, using C17. It normally contains a main.c and CMakeLists.txt. CLion is an IDE; Clang or GCC is the compiler. The terminal and the IDE are two ways to invoke the toolchain.
+
+```c
 #include <stdio.h>
 
 int main(void) {
@@ -46,88 +123,161 @@ int main(void) {
     printf("Sample: %d bpm\n", sample);
     return 0;
 }
-~~~
+```
 
-將內容存成 main.c，開啟該資料夾的 Terminal：
+Save as main.c. In the project directory, run:
 
-~~~sh
+```sh
+cc --version
+git --version
 cc -std=c17 -Wall -Wextra -Wpedantic -g -O0 main.c -o demo
 ./demo
-~~~
+```
 
-預期輸出 Sample: 72 bpm。macOS 上 cc 通常由系統開發工具提供；其他主機可能使用 GCC。參數 -g 加入除錯資訊，-O0 關閉大部分最佳化，較容易觀察原始碼對應狀態；不是生產環境效能設定。
+Expected output: Sample: 72 bpm. The bpm label is an illustrative unit, not a medically validated measurement. -g adds debugging information; -O0 reduces optimization to make source-level stepping easier.
 
-| 階段 | 輸入 → 輸出 | 常見錯誤 |
+| Stage | Input → output | Common problem |
 | --- | --- | --- |
-| Preprocess 預處理 | 原始碼＋include、macro → 展開文字 | header 找不到 |
-| Compile / assemble | 程式 → 目的檔（object file） | 語法、型別錯誤 |
-| Link 連結 | 目的檔＋函式庫 → executable | unresolved symbol |
-| Execute 執行 | executable → 程式行為 | 邏輯、記憶體、輸入錯誤 |
+| Preprocessing | Source + headers + macros → expanded source | Missing header |
+| Compilation and assembly | Source → object files | Syntax and type diagnostics |
+| Linking | Object files + libraries → executable | Undefined symbol |
+| Execution | Executable → behavior | Logic, invalid input or memory issue |
 
-**實作任務：** 改變 sample 的值再重跑，故意少打一個分號並讀 compiler 的檔名、行號、錯誤內容，修好後再編譯。不要把編譯器報錯當成挫敗；它在幫你提早找問題。
+**Exercise:** Change the sample to 80. Predict the output before running it. Then deliberately remove a semicolon, read the first compiler diagnostic, repair it and rebuild. Learn to distinguish a compile-time error from a runtime error.
 
-## 3. 變數、型別與運算
+### Inspect individual build stages
 
-宣告型別決定物件能表示的資料與運算方式。先辨別三個不同動作：宣告（declaration）、初始化（initialization）、後續賦值（assignment）。
+```sh
+cc -std=c17 -E main.c -o main.i
+cc -std=c17 -S main.c -o main.s
+cc -std=c17 -c main.c -o main.o
+cc main.o -o demo
+```
 
-| 例子 | 含義 |
+The assembly depends on compiler, target, and chosen options. Do not assume the instructions generated for an Apple silicon host match an STM32 target. Compare two optimization levels as a learning exercise; never infer target timing from host assembly alone.
+
+## 4. Variables, types and numerical reasoning
+
+A declaration introduces a name and type. Initialization provides the first value. Assignment changes the value of an existing object.
+
+| C expression | Plain meaning |
 | --- | --- |
-| int count = 0; | 建立整數並設定初值 |
-| count += 1; | 先讀舊值，加一，寫回 |
-| double avg = (double)sum / count; | 在 count 非零前提下做浮點除法 |
-| const uint16_t value = 400; | 不透過這個物件修改值 |
-| size_t n = sizeof array / sizeof array[0]; | 在 array 真的是陣列時算元素數量 |
+| int count = 0; | Create an integer initialized to zero |
+| count += 1; | Read, add, write |
+| double avg = (double)sum / count; | Floating-point division when count is valid |
+| const uint16_t value = 400; | Cannot modify through this object |
+| sizeof array / sizeof array[0] | Element count only when array really is an array |
 
-**自編例題 C1：** 376 除以 5。整數除法結果是 75，再轉 double 已經失去 0.2；若先把 376 轉成 double，再除 5，就得到約 75.2。浮點小數可能無法用有限二進位精確表示，所以 debugger 顯示 75.200000000000002 不一定是 bug。輸出格式 %.1f 只負責顯示，不改變物件的值。
+**Worked example C1.** 376 / 5 uses integer division if both operands are integers: the result is 75. Casting this result to double does not restore the fraction. Cast a numerator before division to get approximately 75.2. A debugger may display 75.200000000000002 because not all decimal fractions have finite binary representations. Formatting with %.1f changes presentation, not the underlying value.
 
 > [!WARNING]
-> 先檢查 count > 0，再執行除法。浮點除零在特定環境可能產生 NaN 或無窮大，但不能依賴所有 C 平台行為一致。整數除零是未定義行為。未定義行為不保證一定出現警告或 crash。
+> Reject invalid denominators before division. Integer division by zero is undefined behavior. Do not depend on a floating-point divide-by-zero producing the same infinity or NaN on every C implementation.
 
-### 型別的工程意義
-
-| Type | 用途 | 注意 |
+| Type | Typical use | Caution |
 | --- | --- | --- |
-| int | 一般整數運算 | 位寬因平台而異 |
-| uint8_t / uint16_t / uint32_t | 固定 8／16／32 bit 無號值（若平台提供） | 回繞是模數運算，不保證符合業務意義 |
-| int32_t | 固定位寬有號值（若平台提供） | 有號溢位不得依賴 |
-| size_t | 表示物件大小或非負索引 | 比較 signed input 前先拒絕負值 |
-| double / float | 小數、近似量測與模型 | 未必有硬體 FPU；float/double 成本依目標 |
-| bool | 是非條件 | C17 用 stdbool.h；0 與非法狀態不是同一件事 |
+| int | Ordinary integer arithmetic | Width depends on target |
+| uint8_t, uint16_t, uint32_t | Exact-width unsigned values where supplied | Modular wrap is defined but may violate requirements |
+| int32_t | Exact-width signed values where supplied | Signed arithmetic overflow is undefined |
+| size_t | Object sizes and nonnegative indices | Validate signed values before casting |
+| float, double | Approximate measurements | FPU availability, representation and costs vary |
+| bool | Logical conditions in C17 with stdbool.h | False is not necessarily an invalid measurement |
+| char | Character and byte-oriented access | Plain char signedness is implementation-defined |
 
-**例 C2：** 12-bit ADC 每筆最大 4095，若累加 1000 筆，最大 4,095,000。16-bit unsigned 最大 65,535，不夠；32-bit unsigned 足夠。先計算最大可能值，才能選型別。
+**Worked example C2.** A 12-bit ADC provides codes 0..4095. A 1000-sample total can reach 4,095,000. A uint16_t maximum of 65,535 is insufficient. A uint32_t can represent the bound. For 32 samples of any uint16_t value, the max sum is 2,097,120. Calculate bounds before selecting types.
 
-## 4. 陣列、指標與記憶體
+### Conversion traps
 
-陣列是在一塊連續空間放相同型別的元素；索引從 0 開始。用門牌理解指標：變數的內容和它所在的位址是兩件事。假設存在四筆 uint16_t 樣本（每筆 2 bytes；實際位址是純教學假設）。
+Integer promotions occur before many operations. A cast after an operation cannot repair undefined behavior that occurred during the operation. A negative input cast to size_t becomes a large unsigned value; validate the original signed value first. A right shift of an unsigned value is a logical shift; do not assume identical behavior for negative signed values. In C17 use hexadecimal or decimal integer constants rather than relying on compiler-specific binary literals.
 
-~~~mermaid
+## 5. Control flow, functions and input validation
+
+A loop repeats a block. An if statement selects a path. A function packages a responsibility with named parameters and a result. Trace a small program before writing a larger one.
+
+```c
+#include <stdbool.h>
+#include <stdio.h>
+
+static bool valid_count(int count, int capacity) {
+    return count > 0 && count <= capacity;
+}
+
+int main(void) {
+    const int samples[] = {70, 72, 75, 79, 80};
+    const int count = 5;
+    int sum = 0;
+
+    if (!valid_count(count, 5)) {
+        fputs("Invalid sample count\n", stderr);
+        return 1;
+    }
+
+    for (int i = 0; i < count; ++i) {
+        sum += samples[i];
+    }
+    printf("Average: %.1f\n", (double)sum / count);
+    return 0;
+}
+```
+
+| Iteration | i | sample | sum after addition |
+| --- | ---: | ---: | ---: |
+| Initial | - | - | 0 |
+| 1 | 0 | 70 | 70 |
+| 2 | 1 | 72 | 142 |
+| 3 | 2 | 75 | 217 |
+| 4 | 3 | 79 | 296 |
+| 5 | 4 | 80 | 376 |
+
+Average = 75.2. When i becomes 5, i < count is false. An accidental i <= count reads the sixth element of a five-element array.
+
+A program that receives interactive data must also validate the conversion from text. A stronger approach than atoi is fgets followed by strtol, checking the end pointer, range, and conversion errors. Check any stream read failure, and decide how to handle an incomplete line. Successful parsing of an integer does not mean that the integer is legal for an array length.
+
+### Guided practice
+
+1. Predict valid_count(-1,5), valid_count(0,5), valid_count(5,5), valid_count(6,5).
+2. Explain how short-circuit evaluation of && avoids evaluating its right operand when the left operand is false.
+3. Add a separate calculate_average function with an explicit nonzero-count precondition. Explain which caller enforces that precondition.
+4. Design a status result for an empty dataset that is distinct from a valid average of zero.
+
+<details><summary>Answers</summary>
+
+False, false, true, false. The right operand is evaluated only when the left is true. A function may require a validated count; callers must respect and tests must cover this contract. Use a boolean/status plus an output parameter, not a numeric sentinel that overlaps the valid domain.
+
+</details>
+
+## 6. Arrays, pointers and memory
+
+An array is contiguous storage for elements of the same type. Its first index is zero. A pointer identifies an object or function; it is not the target value itself. Assume four uint16_t elements on a machine with eight-bit bytes. The addresses below are illustrative, not actual addresses guaranteed by C.
+
+```mermaid
 flowchart LR
-  P["p 指向首元素"] --> A["index 0<br/>100<br/>0x1000"]
-  A --- B["index 1<br/>104<br/>0x1002"]
-  B --- C["index 2<br/>98<br/>0x1004"]
-  C --- D["index 3<br/>103<br/>0x1006"]
-  D -.- E["one-past<br/>0x1008<br/>不能解參照"]
-  classDef cell fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  P["p points to the first element"] --> A["Index 0<br/>100<br/>0x1000"]
+  A --- B["Index 1<br/>104<br/>0x1002"]
+  B --- C["Index 2<br/>98<br/>0x1004"]
+  C --- D["Index 3<br/>103<br/>0x1006"]
+  D -.- E["One-past boundary<br/>0x1008<br/>Do not dereference"]
+  classDef arrayCell fill:#DBEAFE,stroke:#2563EB,color:#10223D;
   classDef boundaryCell fill:#FEE2E2,stroke:#B91C1C,color:#611A1A;
-  class A,B,C,D cell;
+  class A,B,C,D arrayCell;
   class E boundaryCell;
-~~~
+```
 
-| 表達式 | 白話 |
+| Expression | Meaning |
 | --- | --- |
-| &sample | 取得 sample 的位址 |
-| int *p = &sample; | p 是指向 int 物件的指標 |
-| *p = 90; | 修改 p 指向的物件 |
-| samples[i] | 取得第 i 筆資料（i 必須合法） |
-| *(samples + i) | 在陣列合法範圍時同樣能讀該元素 |
-| const uint16_t *samples | 可透過此指標讀樣本，不能透過它修改 |
+| &sample | Address of sample |
+| int *p = &sample; | Pointer to an int object |
+| *p = 90; | Store 90 into the referenced object |
+| samples[i] | Element at a valid index |
+| *(samples + i) | Equivalent element access in bounds |
+| const uint16_t *samples | Read through this pointer, not write through it |
 
-**重要：陣列不是指標變數。** 在許多表達式中，陣列會轉成首元素指標；作為函式參數的陣列寫法也會調整為指標。因此函式內的 sizeof samples 回傳的是指標大小，不是原陣列元素數量。呼叫者應傳入實際長度。
+An array is not a pointer variable. Many expressions convert an array into a pointer to its first element, but sizeof on the actual array is an exception. A function parameter written as an array is adjusted to a pointer, so sizeof samples in that function measures the pointer. Pass the element count explicitly; if useful, also pass capacity.
 
-~~~c
+```c
 #include <stddef.h>
 #include <stdint.h>
 
+/* Requires count <= 32 and at least count readable elements. */
 static uint32_t sum_samples(const uint16_t *samples, size_t count) {
     uint32_t sum = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -135,46 +285,54 @@ static uint32_t sum_samples(const uint16_t *samples, size_t count) {
     }
     return sum;
 }
-~~~
+```
 
-此片段僅示範迴圈與傳參數；契約為 samples 指向至少 count 個有效元素、count ≤ 32。完整加入防護的版本見 [host_stats_lab.c](ESE_Core/examples/host_stats_lab.c)。對外部輸入不能相信指標會自動知道容量。若語意需要讓呼叫者輸入錯誤時得到狀態，應同時傳出結果與成功／失敗訊號。
+This is a contract illustration, not a fully defensive public API. See [host_stats_lab.c](ESE_Core/examples/host_stats_lab.c) for a defensive implementation. A non-null pointer does not itself prove that the buffer is long enough.
 
-**自編追蹤題 C3：** p 指向陣列開頭，有四個 uint16_t 樣本。p+2 是第幾個元素？位址相對首位址增加幾個 bytes？
+**Address trace C3.** If p points to the first of four uint16_t objects, p+2 refers to index 2, four bytes after the beginning in this example. p+4 can serve as the one-past boundary in pointer arithmetic and comparison, but it cannot be dereferenced. Pointer arithmetic outside the permitted array boundary is not a general method for manipulating arbitrary addresses.
 
-<details><summary>解答</summary>
+### Scope, lifetime and storage duration
 
-第 3 個元素（索引 2），增加 4 bytes（假設 uint16_t 正常提供、8-bit byte）。指標加一是移動一個被指型別的元素，不是必定一 byte。p+4 是 one-past，可以用來比較／界定結束，但不能解參照。
-
-</details>
-
-### Scope、lifetime 與 allocation 不一樣
-
-| 名詞 | 白話 | 易錯 |
+| Term | Meaning | Typical mistake |
 | --- | --- | --- |
-| Scope 作用域 | 名稱在何處可見 | 作用域不是生命週期的所有定義 |
-| Automatic storage | 常見為函式內普通區域物件 | 函式結束後不可回傳該物件指標來讀取 |
-| Static storage | 存在於程式執行期間 | 若共享寫入，仍需要同步 |
-| Dynamic allocation | malloc/free 管理的空間 | 配置可能失敗，不可 double free 或 use-after-free |
+| Scope | Where a name is visible | Confusing visibility with object existence |
+| Automatic storage duration | Usually ordinary locals | Returning a pointer to a local object |
+| Static storage duration | Exists for the entire program execution | Assuming shared writes are automatically safe |
+| Allocated storage | Memory obtained via malloc and released by free | Leaks, double free, use after free |
+| Ownership | Who is responsible for a resource | Two parts of software both freeing the same object |
+| Alignment | Address restrictions for a type | Treating arbitrary byte buffers as aligned structs |
 
-概念圖（通常 OS 主機上的配置；方向、位置依平台與 linker 而異）：
-
-~~~mermaid
+```mermaid
 flowchart TB
- S["程式映像"] --> T["text / rodata<br/>指令、常數"]
- S --> D["data / bss<br/>具有靜態生命週期的資料"]
- R["執行時資源"] --> H["heap<br/>動態分配"]
- R --> K["stack<br/>呼叫框架與部分自動變數"]
- classDef block fill:#E2E8F0,stroke:#475569,color:#152535;
- class T,D,H,K block;
-~~~
+  A["Executable image"] --> B["Text and read-only data"]
+  A --> C["Initialized data and BSS"]
+  D["Runtime allocations"] --> E["Heap where supported"]
+  D --> F["Stack and call frames"]
+  classDef memoryArea fill:#E2E8F0,stroke:#475569,color:#152535;
+  class B,C,E,F memoryArea;
+```
 
-在 MCU 上，linker script 依 Flash／RAM 與 board 的 memory map 排列 sections；不能把以上主機配置當成每個 MCU 的固定實體位址。局部陣列可能放 stack，也可能被最佳化，並不保證物理位置。
+A linker script arranges sections according to a target memory map. Stack direction and physical placement vary; a compiler may keep local objects in registers or optimize them away. On an MCU, initialized data is commonly copied into RAM and BSS zeroed during startup, while code may execute from Flash. Verify the actual linker map and startup implementation.
 
-## 5. Struct、enum、bit mask 與資料契約
+**Worked memory budget.** A 10-entry uint16_t buffer occupies 20 bytes of payload. Two size_t fields, a running sum, padding, and other metadata add overhead. Use sizeof on the actual struct and the target linker map; do not blindly add fields without considering alignment. On a tiny MCU, bound stack use and avoid uncontrolled allocation. A fixed buffer is not automatically thread-safe.
 
-Struct 將相關欄位放在一起；enum 用名稱表示狀態。不要把記憶體中的 struct 直接當成通訊協定，因為 padding、alignment、byte order 和 ABI 可能不同。
+### Practice: find the lifetime bug
 
-~~~c
+```c
+/* Incorrect example: do not dereference the return value. */
+int *bad_pointer(void) {
+    int sample = 72;
+    return &sample;
+}
+```
+
+The lifetime of the automatic object ends when the function returns. Return its value, let the caller supply storage, or deliberately manage the lifetime of a resource. A static local object has different lifetime but introduces shared mutable state and reentrancy concerns.
+
+## 7. Structured data, bit operations and contracts
+
+A struct groups related data. An enum names status values. Do not serialize a struct simply by copying its raw memory across a communication link: padding, alignment, byte order, and ABI can vary.
+
+```c
 #include <stdint.h>
 
 enum sensor_status { SENSOR_OK, SENSOR_EMPTY, SENSOR_BAD_INPUT };
@@ -182,62 +340,108 @@ struct sample {
     uint32_t sequence;
     uint16_t reading;
 };
-~~~
+```
 
-**例 C4：** 假設一個普通 RAM 變數 status=0b0101（5），要設 bit 1，mask 為 1u << 1，status | mask 得 0b0111（7）。若要清 bit 0，status & ~1u 得 0b0100（4）。這是普通 RAM 的運算；真實 MMIO 的 W1C 寄存器不能照抄 read-modify-write。請先讀 [Embedded System Design](ESE_Core/01_Embedded_System_Design.md)。
+Use a protocol-defined representation. To decode two little-endian octets 0x34 and 0x12, the value is 0x1234 = 4660. Check length before reading.
 
-| 問題 | 建議寫在函式契約 |
+```c
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+static bool decode_u16_le(const uint8_t *data, size_t n, uint16_t *out) {
+    if (data == NULL || out == NULL || n < 2u) {
+        return false;
+    }
+    *out = (uint16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
+    return true;
+}
+```
+
+### Bit masks
+
+Suppose an ordinary RAM variable contains 0x05 (0101). To set bit 1, OR with 1u << 1 and obtain 0x07. To clear bit 0, AND with the complement of 1u and obtain 0x06 if starting from 0x07, or 0x04 if starting from 0x05. For a register of an explicit width, use masks appropriate to that width.
+
+| Operation | Example on ordinary unsigned RAM | Meaning |
+| --- | --- | --- |
+| Set | flags |= mask; | Set selected bits |
+| Clear | flags &= ~mask; | Clear selected bits |
+| Toggle | flags ^= mask; | Invert selected bits |
+| Test | (flags & mask) != 0u | Is any selected bit set? |
+
+> [!CAUTION]
+> Memory-mapped registers can have side effects. A write-one-to-clear (W1C) register may require writing a mask rather than read-modify-write. Some registers clear on read. Read the device manual. volatile alone does not provide atomicity, mutual exclusion, or the hardware memory barriers a platform may require.
+
+### Document a function's responsibilities
+
+| Contract component | Question |
 | --- | --- |
-| 輸入 | 指標是否可為 NULL、長度、合法範圍 |
-| 成功 | 回傳 true／結果單位、是否寫入輸出 |
-| 失敗 | 回傳 false／狀態，輸出保持不變或明確清除 |
-| 所有權 | 誰配置、釋放；是否借用 input |
-| 時間 | 最多幾筆、是否可能阻塞 |
+| Input | Is NULL allowed? Is length valid? Are units specified? |
+| Success | What result/status is returned? Which outputs are written? |
+| Failure | Is output preserved, cleared, or partially written? |
+| Ownership | Does the caller or callee own each object? |
+| Execution | Can it block? What is the upper bound of work? |
+| Concurrency | Can multiple tasks or an ISR call it safely? |
 
-## 6. 小型實驗：建立獨立可測試函式
+For a sample accumulator, a correct precondition might require 1 ≤ count ≤ capacity ≤ 32 and at least count readable objects. If the requirement includes invalid user input, return an explicit failure state rather than making callers invoke undefined behavior.
 
-[完整 C17 教學程式 host_stats_lab.c](ESE_Core/examples/host_stats_lab.c) 算四筆原創模擬樣本 100、104、98、103 的 sum、min、max、mean。與個人作品集不同：這是閱讀與測試用參考例，不要把它直接當自己的專案。
+## 8. Test a sensor statistics module
 
-~~~sh
+Follow the [host statistics lab](ESE_Core/examples/host_stats_lab.c). It is a teaching reference, not a personal portfolio achievement. Write your own implementation, compare behavior, and record the differences.
+
+```sh
 cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Werror -g -O0 ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_lab
 /tmp/host_stats_lab
-~~~
+```
 
-預期：PASS: normal, single, empty, bounds, null and maximum-value cases
+Expected: PASS: normal, single, empty, bounds, null and maximum-value cases.
 
-它故意不使用 assert 作為唯一驗收，因為 NDEBUG 可能關閉 assert 表達式。測試失敗時 fprintf(stderr, ...) 並 return 1，可由自動測試判斷失敗。也有測試失敗後不改寫輸出。浮點數是否可用精確相等要看值是否可精確表示；一般比較用明示適合的容許誤差。此例 101.25 可精確以二進位表示。
-
-| Case | Input | Expected |
+| Case | Inputs | Expected |
 | --- | --- | --- |
-| Normal | 4 values | sum 405、min 98、max 104、avg 101.25 |
-| Single | 1 value | sum/min/max/avg 都是 100 |
-| Empty | count 0 | 回傳 false（此函式定義為無統計值） |
-| Over-capacity | count 5 / capacity 4 | 回傳 false |
-| NULL | 沒有可讀資料或無輸出位置 | 回傳 false |
-| Maximum | 32 values × 65,535 | sum 2,097,120，32-bit 無號可表示 |
+| Normal | 100,104,98,103 | sum 405, min 98, max 104, mean 101.25 |
+| Single | 100 | All statistics 100 |
+| Empty | count 0 | Failure (no mean) |
+| Too many | count 5 / capacity 4 | Failure, output unchanged |
+| NULL | Missing pointer | Failure |
+| Maximum | 32 × 65535 | Sum 2,097,120 |
 
-> [!TIP]
-> 寫測試的順序：先寫條件與預期結果，再去實作。程式可讀不等於符合規格；一次正常輸入成功不等於所有邊界都通過。不要為了不顯示 NaN 而只把 printf 隱藏，真正的除法必須被防護。
+An assertion is useful for assumptions and invariants, but an expression inside assert may not execute when NDEBUG is defined. Do not place necessary test operations only inside assert and then report success unconditionally. A test program should always evaluate its check, emit failure information and return a nonzero status on a mismatch. Test the release build too.
 
-練習（先做再看解答）：
-1. 不看參考程式，寫出 is_valid_count(count,capacity) 並列出 -1、0、capacity、capacity+1 的預期結果。
-2. 設計自己的模式：有資料才能算平均，空資料回傳 EMPTY；不要把合法的平均值 0 和空資料混成一個結果。
-3. 將程式改成每筆先印出資料，最後印統計。接著用 1 筆和最大值兩種輸入驗證。
-4. 實作最近 N 筆的平均值前，先畫出寫入位置與回繞；先用紙筆，不急著抄 [既有環形緩衝範例](ESE_Core/examples/firmware_core.c)。
+### A reusable workflow
 
-## 7. Debugging｜有系統地找第一個錯誤
+```mermaid
+flowchart LR
+  A["Write requirement"] --> B["Predict normal and error cases"]
+  B --> C["Write executable tests"]
+  C --> D["Implement"]
+  D --> E["Run and inspect"]
+  E -->|Failure| D
+  E -->|Success| F["Record results"]
+  classDef reviewStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef resultStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B,C reviewStage;
+  class F resultStage;
+```
 
-| 操作 | 停住在哪裡／看什麼 |
+For arithmetic, choose test values with clear expected results. Exact floating equality is reasonable for small exactly representable values such as 101.25. For approximate algorithms, define a justified absolute and/or relative tolerance. Avoid declaring success merely because no output appeared.
+
+**Exercise:** Independently implement a count validator and statistics function. Add normal, zero, negative, maximum, over-capacity, and invalid pointer cases as appropriate to the API. Describe how you establish that a failing call does not alter a previously valid output. Add one deliberately incorrect expected value; confirm the test runner returns failure, then restore the real expectation.
+
+## 9. Debugging and toolchain diagnosis
+
+| Operation | What to observe |
 | --- | --- |
-| Breakpoint | 通常在某行指令前暫停，用來觀察狀態 |
-| Step Over | 執行目前一行、通常不進入被呼叫函式內 |
-| Step Into | 進入函式，檢查參數和回傳 |
-| Continue / Resume | 持續到下一個中斷點、終止或事件 |
-| Watch / Variables | 在目前堆疊框架觀看變數 |
+| Breakpoint | Pause near a selected source location |
+| Step over | Execute a line without normally entering a called function |
+| Step into | Enter the called function |
+| Step out | Continue until the current function returns |
+| Continue | Resume until a breakpoint, event or termination |
+| Variables / watch | Inspect values in the current stack frame |
+| Backtrace | Inspect the chain of calls |
 
-CLion 用 Debug 執行。命令列 LLDB 的入門操作（假設已以 -g 取得 executable）：
+Use CLion's Debug action. With a binary built with debug symbols, an LLDB example is:
 
-~~~text
+```text
 lldb /tmp/host_stats_lab
 (lldb) breakpoint set --name compute_stats
 (lldb) run
@@ -245,41 +449,54 @@ lldb /tmp/host_stats_lab
 (lldb) next
 (lldb) continue
 (lldb) quit
-~~~
+```
 
-以上是命令示意；(lldb) 是提示字樣，不用輸入。除錯器能否啟動受工具版本與系統權限影響。若 IDE 崩潰但程式一般 Run 正常，先獨立測系統 LLDB、編譯器版本與 SDK，再決定是否更新。不應因工具錯誤亂改 C 程式。
+The prompt (lldb) is not part of the command. Debugger versions and OS permissions affect launch. If the IDE crashes but the executable runs, establish whether system LLDB works, inspect the compiler/SDK version and IDE toolchain, and rebuild the cache after changes. Do not rewrite correct C code solely because a debugging tool is broken.
 
-進一步使用支援的 sanitizer：
-
-~~~sh
+```sh
 cc -std=c17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer ESE_Core/examples/host_stats_lab.c -o /tmp/host_stats_san
 /tmp/host_stats_san
-~~~
+```
 
-這是主機測試建議。ASan／UBSan 只能捕捉工具支援且本次實際執行到的問題，不能證明所有記憶體或並行問題都不存在；也不可假設 MCU 支援相同工具。浮點除零不是所有 UBSan 配置的預設檢查項，因此正確性仍必須從契約與測試確認。
+AddressSanitizer and UndefinedBehaviorSanitizer inspect supported classes of errors reached in a particular execution. They do not prove absence of bugs, and MCU toolchains may not offer the same features. Test the unoptimized and optimized build. Race detection requires additional techniques, and sanitizer results are not target timing measurements.
 
-## 8. 分檔、CMake、Git 與產業習慣
+### Debugging case study
 
-當 main.c 逐漸變長，依責任拆分，但不要只為了看起來專業而過度抽象：
+The program prints an implausible average. Check in this order:
 
-~~~text
+1. Reproduce with a short known dataset.
+2. Confirm all parse and length checks.
+3. Pause before the loop; inspect count and capacity.
+4. Step through each iteration; compare i and sum with a paper trace.
+5. Inspect the types and denominator before division.
+6. Fix the first demonstrated cause, not every suspicious line.
+7. Add a test that would have failed before the repair.
+
+When debugging a board, a host-side test isolates calculation errors from peripheral and electrical errors. It cannot establish SPI signal integrity, interrupt latency, or real battery life.
+
+## 10. Modular C, CMake and Git
+
+A maintainable project separates application logic, platform access and tests. Do not split files just to look sophisticated. Split when responsibilities become distinct.
+
+```text
 sensor-project/
   CMakeLists.txt
   README.md
   .gitignore
-  include/stats.h        # 宣告、struct、契約
-  src/stats.c            # 函式實作
-  src/main.c             # 輸入輸出及流程
-  tests/test_stats.c     # 原創測試；獨立的 main
-~~~
+  include/stats.h
+  src/stats.c
+  src/main.c
+  tests/test_stats.c
+```
 
-以下是完成檔案拆分後的 CMake 示意，**不是本 repo 已存在的子專案**：
+The header contains declarations, types and contracts. A source file provides definitions. The application entry point chooses the flow. The test entry point provides independent checks.
 
-~~~cmake
+```cmake
 cmake_minimum_required(VERSION 3.16)
 project(sensor_project C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
 add_library(stats src/stats.c)
 target_include_directories(stats PUBLIC include)
 add_executable(sensor src/main.c)
@@ -288,42 +505,59 @@ enable_testing()
 add_executable(test_stats tests/test_stats.c)
 target_link_libraries(test_stats PRIVATE stats)
 add_test(NAME stats_unit COMMAND test_stats)
-~~~
+```
 
-建置指令：cmake -S . -B build；cmake --build build；ctest --test-dir build --output-on-failure。若是 CLion，可用 CMake profile 進行相同流程。重點不是記住某一版 IDE UI，而是能重現建置。工具更新後若 SDK 路徑改變，先重新載入／重建 CMake cache。
+This is a template for your own files, not a claim that the repository contains that project. Build with:
 
-~~~mermaid
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Use different build directories for different build configurations. CLion profiles are an interface to this build process. Include guards prevent repeated header contents; do not define mutable global storage in every translation unit that includes a header. Use static for file-local functions when they are not part of the public interface.
+
+### Git and reproducibility
+
+```mermaid
 flowchart LR
- W["Working tree<br/>編輯檔案"] -->|"git add"| S["Staging area<br/>選取這次變更"]
- S -->|"git commit"| L["Local history<br/>可回溯快照"]
- L -.->|"git push（確認後）"| R["GitHub remote"]
- classDef item fill:#DDF5E9,stroke:#16855D,color:#123528;
- class W,S,L item;
-~~~
+  A["Working tree"] -->|git add| B["Staged changes"]
+  B -->|git commit| C["Local repository"]
+  C -->|git push| D["Remote repository"]
+  classDef versionStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B,C versionStage;
+```
 
-Git 建議練習：git status → git --no-pager diff → git add 指定檔案 → git commit -m "Describe the change" → git log --oneline。不要把 .idea、build、cmake-build-*、金鑰、帳號密碼、裝置的個人資料上傳。public repository 的作者 email 也可能公開，先檢查 commit identity 或使用 GitHub noreply address。git commit 只在本機建立紀錄，不等於公開或備份到 GitHub。
+Run git status, git diff, stage specific files, inspect git diff --cached, commit, and review git log --oneline. An example commit message is "Add sample count boundary tests". A local commit is not a remote backup, and pushing a public repository publishes the selected files and history.
 
-作品集每個重要版本至少能回答：改了什麼、為什麼做、如何建置、測了哪些 case、未驗證何處。短英文 commit message 用動詞開頭，如 Add boundary tests；註解說明原因與前置條件，不只寫「function 1」。
+Ignore generated build folders, IDE-specific artifacts when appropriate, and credentials. Never commit private device identifiers, raw personal data, keys, or tokens. Review your commit identity before publishing, using a GitHub noreply address if desired. If a secret is committed, removing its current file is not enough; rotate/revoke the secret.
 
-## 9. C++ 入口：為何還會需要它？
+Portfolio README checklist: problem, constraints, architecture, reproducible build, test commands, actual outcomes, screenshots or diagrams where helpful, and clear limitations. A good comment explains a reason or precondition rather than restating an obvious operation.
 
-C 是許多 firmware、driver 與 ABI 的基礎；C++ 常用於大型 firmware、host 工具與應用框架。先學 C 的記憶體與數值，再用 C++ 改善資源管理。兩者語言規則不同，不能完全混用。
+### From host library to firmware library
 
-| C | C++（建議由 C++17 起學） |
+Define a small portable interface: acquire_sample, process_sample, report_result. On a laptop, the acquisition adapter reads synthetic values. On a board, it calls the real driver. This isolates calculations and unit tests from hardware dependencies. Dependency inversion does not require an elaborate object framework; passing a function or using a simple platform boundary may be enough.
+
+## 11. Modern C++ for embedded development
+
+Learn C memory and numeric behavior first. C++ is a separate language with stronger abstraction and resource-management facilities. It is widely used for host tools and larger firmware, but support for features depends on the target toolchain.
+
+| C technique | C++17 alternative |
 | --- | --- |
-| struct 保存資料，另寫函式 | class／struct 可將資料和責任綁定 |
-| 手動開啟／關閉資源 | RAII 利用物件生命週期自動清理 |
-| 原生陣列另傳 length | std::array 固定長度；std::vector 動態（配置成本） |
-| status/out-parameter | 依工具鏈使用 enum class、std::optional 等 |
-| 函式宏或不同函式 | templates，編譯期型別約束／重用 |
+| struct and functions | struct/class with associated operations |
+| Manually acquire/release | RAII: lifetime-managed resources |
+| Raw array with explicit length | std::array for fixed-size data |
+| Explicit dynamic allocation | std::vector or smart pointers where suitable |
+| Status enum | enum class; std::optional when it matches the contract |
+| Repeated type-specific functions | Templates with compile-time type checking |
 
-~~~cpp
+```cpp
 #include <array>
 #include <cstdint>
 #include <iostream>
 
 int main() {
-    const std::array<std::uint16_t,4> samples{100,104,98,103};
+    const std::array<std::uint16_t, 4> samples{100, 104, 98, 103};
     std::uint32_t sum = 0;
     for (auto value : samples) {
         sum += value;
@@ -331,36 +565,89 @@ int main() {
     std::cout << "Average: "
               << static_cast<double>(sum) / samples.size() << '\n';
 }
-~~~
+```
 
-這個主機示例輸出 101.25；MCU 專案未必啟用 iostream、exceptions、RTTI 或動態 heap，選用功能前依 compiler/linker、RAM、Flash、最壞執行時間與產品要求決定。C++ 不是天然比 C 慢，也不代表自動無成本。
+Expected average: 101.25. Compile with c++ -std=c++17 -Wall -Wextra -Wpedantic main.cpp -o demo_cpp. Use std::array when the number of elements is fixed at compile time; a vector can grow but may allocate and move storage.
 
-**進階題：** RAII handle 在 constructor 獲得 mutex 或開啟資源，destructor 釋放。若操作失敗還需要回報錯誤，為何不能只依賴 destructor？答：清理由生命週期保障，但需要回報的失敗結果應有明確可檢查的完成／關閉操作。
+RAII binds resource lifetime to object lifetime. For example, an object holding a lock releases it when its destructor runs. An explicit closing/completion operation may still be needed if the result of closing must be reported. C++ is not inherently slow, nor are all abstractions free: inspect generated code and measure on the actual target. Avoid assuming an MCU supports exceptions, RTTI, iostream or unbounded heap allocation.
 
-## 10. 技術英文與檢核
+## 12. Rolling statistics and firmware interfaces
 
-| Word | English meaning | 中文 |
-| --- | --- | --- |
-| precondition | a requirement that must hold before calling a function | 前置條件 |
-| boundary case | input at or near the allowed limit | 邊界案例 |
-| out-of-bounds | outside the valid index range | 越界 |
-| reproducible | possible to reproduce from documented steps | 可重現 |
-| regression test | a check that a previously working behavior still works | 回歸測試 |
-| ownership | responsibility for managing a resource | 所有權 |
-| lifetime | the time during which an object exists | 生命週期 |
-| breakpoint | a specified location where execution pauses | 中斷點 |
+A fixed array stores a finite number of samples. A rolling window retains the most recent N samples and deliberately evicts the oldest when full. A FIFO instead represents events not yet consumed; full means reject, block, or apply a defined loss policy. The difference is a requirement, not an implementation detail.
 
-用自己的話解釋：「I validate the length before reading the array.」接著用英文解釋 fail case，問自己：What happens when the count is zero? How do I avoid reading outside the buffer? What tests show that the logic works? 不要把閱讀過範例當成已實作的 portfolio 成果。
+Capacity three, rolling overwrite model:
 
-## 11. 公開來源與驗證
+| Insert | Physical slots | Next write index | Count | Oldest → newest | Sum |
+| ---: | --- | ---: | ---: | --- | ---: |
+| 10 | 10,-,- | 1 | 1 | 10 | 10 |
+| 20 | 10,20,- | 2 | 2 | 10,20 | 30 |
+| 30 | 10,20,30 | 0 | 3 | 10,20,30 | 60 |
+| 40 | 40,20,30 | 1 | 3 | 20,30,40 | 90 |
+| 50 | 40,50,30 | 2 | 3 | 30,40,50 | 120 |
 
-| 來源 | 如何搭配 |
+An O(N) model recomputes the sum using the latest N values. An O(1) model tracks a running total. If full, subtract the oldest value before adding the new one; update the write position modulo N. Maintain count <= N and write_index < N. Check an invalid sample before altering any field. The accumulator must represent the maximum total and its intermediate arithmetic.
+
+**Your portfolio exercise (do not read a solution first):**
+
+- Milestone A: process five samples in an array; test count validation.
+- Milestone B: separate parsing, statistics and presentation, and implement host tests.
+- Milestone C: retain the latest ten samples, validate inputs, verify wraparound and the running sum against a reference that rescans the latest ten.
+- Milestone D: create a mock acquisition interface, record sample timestamps, and simulate an unavailable sensor.
+- Milestone E: when hardware becomes available, connect a documented sensor and verify electrical and timing properties separately.
+
+This reference exercise is single-threaded. An ISR/task or multiple-producer implementation requires appropriate synchronization, ownership, publication ordering and bounded operations. Do not label a normal rolling buffer lock-free without demonstrating the actual concurrency contract.
+
+## 13. Technical English and interview preparation
+
+| Term | Definition |
 | --- | --- |
-| [MIT 6.087 Practical Programming in C（2010）](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/)；[課程進度](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/pages/calendar/) | 依序閱讀函式、pointer、memory、debugging、concurrency 與作業。教材年代較早；工具版本用當前官方文件。 |
-| [WG14 N1570 C11 公開委員會草案](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) | 語言基礎型別、轉換、scope、storage duration、pointer、array、stdlib。草案不是完整 C17 版；此篇例子遵循 C17 時用實際編譯器測。 |
-| [SEI CERT C INT04-C](https://wiki.sei.cmu.edu/confluence/spaces/flyingpdf/pdfpageexport.action?pageId=87152245) | 外部整數作為長度或索引前應驗證；業界安全程式設計參考。 |
-| [CMake testing tutorial](https://cmake.org/cmake/help/latest/guide/tutorial/Testing%20and%20CTest.html) · [LLDB tutorial](https://lldb.llvm.org/use/tutorial.html) · [Clang ASan](https://clang.llvm.org/docs/AddressSanitizer.html) · [UBSan](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html) | 查實際版本的 build/debug/test 選項，不照抄舊 screenshot。 |
-| [Pro Git: recording changes](https://git-scm.com/book/en/v2/Git-Basics-Recording-Changes-to-the-Repository) | 追蹤、stage、commit 與比較變更。 |
-| [ISO C++ Core Guidelines](https://github.com/isocpp/CppCoreGuidelines) | 介面、RAII、資源管理、ownership 與安全性建議。 |
+| Precondition | Requirement before a function is called |
+| Invariant | Property that remains true at designated program points |
+| Boundary case | Input at or near the allowed limit |
+| Out of bounds | Outside the valid index range |
+| Reproducible | Possible to repeat using documented steps |
+| Regression test | Check that previously correct behavior still works |
+| Ownership | Responsibility for a resource |
+| Lifetime | Period during which an object exists |
+| Dereference | Access the object through a pointer |
+| Accumulator | Variable holding a running aggregate |
+| Wraparound | Return from the last position to the first |
+| Undefined behavior | Behavior on which the language places no requirements |
 
-例題、圖解、範例程式、練習皆為本次自編，未重製課程題庫。2026-12-24/25 查核；已在 Linux 主機以 GCC 14.2 C17 的嚴格編譯警告 編譯、執行 host_stats_lab（debug 與 -DNDEBUG -O2）；另以 GCC/G++ 14.2 驗證本篇最小 C17 程式與 C++17 std::array 程式輸出；主機 ASan/UBSan lab 也通過（執行環境限制，關閉 LeakSanitizer，未做 leak 檢查）。不是 MCU 韌體、也不代表 CLion／macOS 已實測這個新範例。
+Practice aloud:
+
+- "I validate the sample count before accessing the buffer."
+- "I used a fixed-size array to bound memory consumption."
+- "The function rejects empty input instead of dividing by zero."
+- "I tested the full-buffer transition and compared the running sum against a reference implementation."
+- "The unit tests ran on the host; hardware timing has not yet been verified."
+
+**Interview prompts:** Why cast before division? Why does sizeof not recover the length of an array parameter? What does volatile guarantee and not guarantee? How do you distinguish a FIFO from a rolling average? How would you reproduce a reported failure?
+
+Do not claim the teaching example is your own implementation. Explain the decisions you personally made and point to actual commits and tests.
+
+## 14. Sources and learning checklist
+
+- [MIT 6.087 Practical Programming in C](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/): hands-on programming, pointers, memory, and tools. Use current tool documentation for new compiler behavior.
+- [WG14 N1570 public C11 committee draft](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf): language concepts, expressions, arrays, storage duration and standard library. This is not the text of C17.
+- [SEI CERT C Coding Standard](https://wiki.sei.cmu.edu/confluence/display/c/SEI+CERT+C+Coding+Standard): safe integer, pointer and error handling guidance.
+- [CMake tutorial](https://cmake.org/cmake/help/latest/guide/tutorial/index.html), [LLDB tutorial](https://lldb.llvm.org/use/tutorial.html), [AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html), [UBSan](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html): consult the version applicable to the actual toolchain.
+- [MIT 6.004 Computation Structures](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/): logic and computer structure.
+- [Valvano and Yerraballi, Introduction to Embedded Systems](https://users.ece.utexas.edu/~valvano/Volume1/E-Book/): microcontrollers, I/O and sampling.
+- [OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/): virtualization, concurrency and persistence.
+- [Open Data Structures](https://opendatastructures.org/): data organization and complexity.
+- [Git documentation](https://git-scm.com/doc): version control.
+- [Mermaid flowchart syntax](https://mermaid.js.org/syntax/flowchart.html): diagrams use descriptive non-reserved class identifiers.
+
+Checkpoints:
+
+- [ ] Build and debug a program in CLion without copying full solutions.
+- [ ] Explain units, address versus contents, and numerical capacity.
+- [ ] Validate all array lengths and denominators.
+- [ ] Trace a pointer using a diagram; explain lifetime and ownership.
+- [ ] Test an independently written module on valid and invalid cases.
+- [ ] Build and run tests using CMake and at least two configurations.
+- [ ] Make clear Git commits with test evidence.
+- [ ] Explain the next rolling-buffer design in English.
+
+The linked C17 statistics example has previously passed host debug, optimized and sanitizer testing. The new illustrative snippets are subject to the stated assumptions; host tests do not validate hardware. Keep a record of any additional tests you personally execute, including compiler version and configuration.
