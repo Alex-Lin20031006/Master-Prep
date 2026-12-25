@@ -1,193 +1,484 @@
-# IoT Firmware + Industrial IoT｜物聯網韌體與工業延伸
+# IoT Firmware, Embedded Networking, Security and Industrial IoT
 
-## 入門導讀｜先理解通訊，再理解物聯網
+**Move trustworthy data from a resource-constrained device to a useful application, including when links and components fail.**
 
-物聯網把裝置資料送到其他系統，也可能接收命令。它同時包含感測、韌體、網路、服務與維運。能送出一筆資料只是起點；接收者還要知道資料屬於誰、何時量到、有沒有重複或過期。
+[Study guide](README.md) · [Embedded firmware design](01_Embedded_System_Design.md) · [Low power and PCB](05_Low_Power_Embedded_Design.md) · [Wearable systems](10_Wearable_Systems_and_Embedded_AI.md) · [Verification](09_Verification_and_Reliability.md)
 
-| 層次 | 要解決的問題 | 名詞 |
-| --- | --- | --- |
-| 實體與鏈路 | 鄰近設備如何傳送 bits？ | 無線電、Ethernet、BLE |
-| 網路 | 資料如何跨網路到目的地？ | IP 位址、router 路由器 |
-| 傳輸 | 端點如何交換資料？ | TCP 位元組流、UDP datagram |
-| 應用 | 收到的資料代表什麼？ | MQTT、HTTP、資料格式 |
-| 信任與管理 | 誰可以連線、更新與下命令？ | 身分驗證、授權、OTA |
+This workbook integrates ECEN 5823 IoT firmware preparation and related industrial/networking/security foundations. Industrial IoT is a related extension rather than a claim that the courses form one mandatory sequence. Begin with a simulated sensor and local messages; use real radio hardware and external deployment only when you can define and test the interfaces responsibly.
 
-BLE 不必經過 IP 才能和手機交換資料；MQTT 常經 TCP，TCP 可靠位元組流也不會自動提供應用訊息邊界。不同層的「封包」與「訊息」不是一律一對一。
+## 1. What a connected embedded system actually does
 
-| 名詞 | 白話意思 |
-| --- | --- |
-| Node 節點 | 收集或處理資料的網路裝置 |
-| Gateway 閘道器 | 在裝置端與其他網路／協定之間連接或轉換 |
-| Broker 訊息代理 | 依 topic 接受並轉送發布的訊息 |
-| Publish / subscribe | 發布到主題／訂閱感興趣的主題 |
-| Payload | 訊息中真正要交付的資料內容 |
-| QoS | 指定協定層級的交付品質規則 |
-| Acknowledgment / ACK | 接收方對某一步驟的確認 |
-| Idempotent 冪等 | 同一操作重做多次，效果與一次相同 |
-| Authentication 身分驗證 | 確認對方是誰 |
-| Authorization 授權 | 決定對方能做什麼 |
-| Encryption 加密 | 保護內容不被未持鑰者直接讀取 |
-| OTA | 經遠端通道更新裝置軟體 |
-
-### 逐步例子：為何會重複開燈？
-
-裝置送「切換燈的狀態」，接收者執行了，回覆卻遺失。裝置重送後燈被切回去。把命令設成「把燈設為 ON」，重送仍是 ON，這是冪等設計。若命令是「發放一份商品」，還需唯一命令 ID 與保存處理結果，不能只靠重送。
-
-> [!IMPORTANT]
-> MQTT 的 QoS 是協定流程保證；資料庫更新、馬達動作或金錢交易是否恰好一次，需要應用層設計。加密也不會自動限制合法帳號能做的事。
-
-### 先理解 BLE 的兩組不同角色
-
-Central / peripheral 關係到連線角色；GATT client / server 關係到誰發起資料操作、誰提供資料。Characteristic 是 GATT 中有型別與屬性的資料項目，service 是相關項目的分組。不能把 central 永遠等同 GATT client。
-
-**暖身與答案：** 訊息有裝置 ID、序號和取樣時間，為什麼比只有溫度好？可分辨來源、重複／遺失與資料新舊；但時間仍須考慮時鐘同步誤差。日常應用包括電表、環境監測、物流追蹤，不限某個感測專案。
-
-> [!NOTE]
-> 本篇按領域概念組織，從基礎走向進階；課程代碼不代表先備要求。原有來源與例題保留供第二輪深入閱讀。
-
-[學習總覽](README.md) · [共通基礎](../Foundations.md)
-
-## 目錄
-
-1. [系統與事件模型](#s1)　2. [BLE](#s2)　3. [MQTT／gateway](#s3)　4. [安全與可靠性](#s4)　5. [Industrial IoT](#s5)　6. [練習與來源](#s6)
-
-<a id="s1"></a>
-
-## 1. Node、gateway、broker 與 application
-
-Sensor node負責取樣與有限處理；gateway可轉換BLE與IP應用協定；broker分發訊息；application儲存、顯示與決策。不是每個node都需要直接連Internet。ECEN5823官方說明著重低能耗、event-driven firmware與BLE／Thread類wireless protocols；MQTT是本文的應用層延伸，不能替代BLE韌體內容。[I1]
+Sending a sample is the beginning, not the end. The receiving system needs to know the originating device, measurement time, units, validity, and whether the record is new, repeated, or stale. Network delivery, persistent storage, and real-world effects are different responsibilities.
 
 ```mermaid
-flowchart TD
-  N[Sensor node] -->|BLE| G[Gateway]
-  G -->|MQTT| B[Broker]
-  B --> D[資料儲存]
-  B --> V[Dashboard]
-  V -->|命令與權限| B
-  B --> G
+flowchart LR
+  A["Sensor and MCU"] -->|Local wireless link| B["Gateway"]
+  B -->|Authenticated network transport| C["Message broker"]
+  C --> D["Persistent consumer"]
+  C --> E["Dashboard"]
+  D -->|Application acknowledgement| B
+  E -->|Authorized configuration| C
+  classDef deviceStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef serviceStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B deviceStage;
+  class C,D,E serviceStage;
 ```
 
-Event-driven firmware把事件送給狀態機：BOOT→IDLE→SAMPLING→REPORTING，再回IDLE。每個事件handler應有界，長工作切段或移至worker，否則會阻塞其他事件。應處理timeout、busy、retry與disconnect，而非只寫成功路徑。
-
-**例 I1：狀態逾時。** ADC開始後預期10 ms完成；設定15 ms timeout。若逾時，應取消／標記舊請求並進入錯誤處理；遲到的completion需用request_id辨認，避免當作下一次取樣。15 ms只是題目設定，真實值由datasheet與排程分析決定。
-
-<a id="s2"></a>
-
-## 2. Bluetooth Low Energy：不要混淆角色
-
-> [!NOTE]
-> **讀這一節前：** Advertising 是 BLE 裝置廣播可被發現等資訊；connection 是建立後依約定交換資料；MTU 是特定協定層可處理的最大單位。Notification 不要求 GATT 層確認，indication 有相應確認流程；不能把兩者直接當成端到端應用成功。
-
-| 層次 | 問題 | 術語 |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| GAP／link | 誰advertise、scan、建立連線？ | Peripheral、central等角色 |
-| ATT／GATT | 資料如何被組織與存取？ | Attribute、service、characteristic、descriptor |
-| Application | 此值代表什麼？ | 單位、比例、版本、有效旗標 |
+| Sensor node | Acquisition, local processing, bounded storage | Battery-powered motion sensor |
+| Gateway | Connect different networks or application protocols | Phone forwarding BLE observations |
+| Broker | Route published messages to subscribers | Local MQTT server |
+| Consumer | Validate, store, analyze and deduplicate | Measurement database |
+| Application | Present results or issue authorized requests | Monitoring dashboard |
+| Operations | Update, observe, secure and recover systems | Configuration and firmware lifecycle |
 
-GATT server保存attributes，client發起操作；central不必永遠等於client。Notification沒有ATT層confirmation；indication有confirmation，但都不等於「資料已永久寫入資料庫」。不可把notification直接說成完全無線鏈路重傳。[I2]
+Not every sensor needs a direct Internet connection. A gateway may provide the IP connection, identity mapping and buffering. Establish where each function runs and what happens when a component is absent.
 
-**例 I2：payload長度。** 對一般ATT Handle Value Notification，ATT_MTU=23時value最大20 bytes（扣opcode1+handle2）；MTU=247時可為244 bytes。這不保證單一link-layer packet或指定throughput；還受data length、PHY、connection interval、event長度與peer限制。
+### Layering
 
-**例 I3：二進位感測值。** 自訂temperature characteristic使用signed16 little-endian，單位0.01°C。25.34°C→2534→0x09E6→bytes E6 09；−5.00°C→−500→16-bit二補數0xFE0C→0C FE。Schema必須同時寫明signedness、byte order、scale與無效值，不只給UUID。
-
-### 2.1 Connection與功耗
-
-廣播間隔越短，通常越容易被發現但radio活動更多；連線參數影響延遲與耗能。不要只看平均資料bytes/s，還需計算connection events、receive windows與重傳。實際可接受參數由雙方stack與規範決定，不能任意設定後假設peer接受。
-
-BLE pairing、bonding、encryption、application authorization是不同層次。連線加密不自動代表所有client都能下控制命令。Mac可先mock GATT資料與狀態機；真實radio測試需合適peer與硬體，列為planned。
-
-<a id="s3"></a>
-
-## 3. MQTT：傳送保證不等於業務保證
-
-MQTT透過broker按topic分發。Payload是application定義的bytes；topic、schema與timestamp都屬系統契約。[I3]
-
-| QoS | 傳輸語義 | 應用注意 |
+| Layer | Main question | Example |
 | --- | --- | --- |
-| 0 | At most once | 可能遺失 |
-| 1 | At least once | 可能重複，consumer需idempotency |
-| 2 | Exactly once 的協定交付流程 | 不保證跨DB／actuator的業務交易恰一次 |
+| Physical/link | How do nearby peers exchange bits and frames? | Radio, Ethernet, Bluetooth LE |
+| Network | How are packets delivered across networks? | IPv4/IPv6, router |
+| Transport | How do endpoints exchange data? | TCP stream, UDP datagram |
+| Application | What does the information mean? | MQTT, HTTP, application schema |
+| Security and operations | Who can access and manage it? | Authentication, authorization, update |
 
-Retained message保存某topic的最近retained值，不是歷史資料庫；新subscriber可能取得舊狀態。Last Will可表示非正常斷線，但偵測與發布不會瞬間發生，需考慮keep-alive與Will Delay等設定。
+BLE can exchange application data without IP. An IP address is a network-layer locator; a port identifies a transport endpoint. A MAC address is a link-layer identifier and should not be treated as an authenticated application identity. A packet at one layer may contain part of, or multiple pieces of, another layer's data.
 
-**例 I4：去重。** 封包使用 `(device_id, boot_id, seq)` 當key。QoS1重送同key時，DB以unique constraint避免多插入；重新開機seq歸0但boot_id不同，仍是新資料。這不是單靠MQTT設定能做到的效果。
+## 2. Network fundamentals: addressing, streams and datagrams
 
-建議schema：`schema_version, device_id, boot_id, seq, sample_time, value, unit, quality`。若node無UTC，記錄monotonic ticks與gateway receive time；不要假裝兩者是同一時間。
+A network protocol defines message formats and state transitions. A socket is a programming interface through which a program accesses transport services. It does not itself guarantee that a complete application message has been received.
 
-**例 I5：離線容量。** 每秒1筆，每筆序列化120 bytes，離線24h需10,368,000 bytes≈9.89 MiB（未含index、filesystem、重送metadata）。設定有界outbox、滿載策略與重連限速；無界retry可能耗盡disk。
-
-<a id="s4"></a>
-
-## 4. Reliability、安全與OTA設計
-
-> [!NOTE]
-> **讀這一節前：** Retry 是失敗後重試；backoff 是逐步延長重試間隔；deduplication 是識別重複資料。TLS 保護通道，簽章用於驗證來源與完整性；secure boot 驗證啟動鏈，rollback protection 防止退回不允許的舊版本，責任不同。
-
-| 故障 | 需要的機制 | 測試方式 |
+| Property | TCP | UDP |
 | --- | --- | --- |
-| Broker停機 | Backoff、bounded queue | 關閉本機broker後復原 |
-| 訊息重複 | Idempotent consume | 重播相同seq |
-| 舊值 | TTL／timestamp／quality | 注入過期樣本 |
-| 憑證錯誤 | 拒絕連線並記錄原因 | 測試憑證、錯hostname |
-| 更新斷電 | 驗證、rollback、狀態原子化 | 先用檔案模型注入各階段中斷 |
+| Data abstraction | Ordered byte stream | Individual datagrams |
+| Reliability | Retransmission and ordered delivery within the connection; connection can fail | No general retransmission/ordering guarantee |
+| Application boundaries | Must be implemented by the application | Datagram boundaries are preserved |
+| Resource considerations | Connection state, buffering, flow/congestion control | Application must implement required reliability and rate control |
+| Usual use | MQTT over TCP, HTTP | Protocols requiring datagram semantics |
 
-TLS驗證server身分與傳輸保護，topic ACL限制權限。裝置credential不能直接commit到GitHub。關閉certificate verification不是修好TLS。專案先綁定localhost，設計明確後再擴展網路部署。
+TCP's reliable byte stream does not promise that one send call produces one receive call. A receive may return a portion of a message or multiple coalesced messages. A local socket success does not prove the remote application persisted the message. Applications must handle short writes, partial reads, EOF, timeouts and reconnects.
 
-**例 I6：backoff。** 自訂base=1s，cap=32s，full jitter範圍`[0,min(32,2^k)]`。k=0..5上界1、2、4、8、16、32s；成功後重設。這是設計選擇，不是MQTT強制規範。固定random seed可做可重現測試。
+### Framing example
 
-<a id="s5"></a>
+Define a sample application frame as two big-endian bytes giving payload length (0–256 permitted in this illustrative protocol), followed by exactly that many bytes. Receiving [0x00] alone is not a complete header. Receiving [0x03, 0x41, 0x42] next completes the header and provides two payload bytes. Receiving [0x43] completes the message ABC. Multiple frames may arrive in one chunk.
 
-## 5. 工業延伸：資料價值與控制責任
+```mermaid
+flowchart LR
+  A["Incoming byte stream"] --> B["Accumulate two-byte header"]
+  B --> C{"Length within bound?"}
+  C -->|No| D["Reject or close according to contract"]
+  C -->|Yes| E["Wait for complete payload"]
+  E --> F["Validate schema and dispatch"]
+  F --> B
+  classDef readStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef rejectStage fill:#FEE2E2,stroke:#B91C1C,color:#611A1A;
+  class A,B,E,F readStage;
+  class D rejectStage;
+```
 
-IIoT不只是多裝幾個sensor。需考慮設備壽命、斷網運作、維護窗口、校正、資產識別與安全域。分析用途常可接受秒級延遲；快速閉迴路控制通常應放在本地控制器，不能把一般Internet連線當成有界deadline通道。[I4]
+The following Python reference accepts bounded test chunks and demonstrates how arbitrary stream boundaries can be reassembled. It is not a production socket server.
 
-**例 I7：maintenance指標。** 假設motor振動RMS由0.2升到0.6（自訂normalized units），可觸發「需檢查」事件，但不能沒有fault label與驗證就宣稱預測軸承壽命。分開raw data、feature、alert與maintenance outcome，才能追查誤警報。
+```python
+class Decoder:
+    MAX_PAYLOAD = 256
+    MAX_CHUNK = 1024
 
-數位分身（digital twin）是與實體資產有資料關聯的模型；尚未接實體時，本專案稱simulator／virtual node較準確。模型的prediction error要量化，不能只以漂亮dashboard當成模型驗證。
+    def __init__(self):
+        self.pending = bytearray()
 
-### 公開資料閱讀與例題類型
+    def feed(self, chunk):
+        if len(chunk) > self.MAX_CHUNK:
+            raise ValueError("input chunk too large")
+        self.pending.extend(chunk)
+        frames = []
+        while len(self.pending) >= 2:
+            length = int.from_bytes(self.pending[:2], "big")
+            if length > self.MAX_PAYLOAD:
+                self.pending.clear()
+                raise ValueError("invalid frame length")
+            if len(self.pending) < 2 + length:
+                break
+            frames.append(bytes(self.pending[2:2 + length]))
+            del self.pending[:2 + length]
+        return frames
 
-BLE primer是標準組織教學文件；MQTT是規格，並非有統一課後題號的教科書。I1–I7皆為依規格自編的教科書型例題，無冒稱商業教科書原題。[I2][I3]
+def check(condition):
+    if not condition:
+        raise RuntimeError("framing check failed")
 
-<a id="s6"></a>
+decoder = Decoder()
+check(decoder.feed(b"\x00") == [])
+check(decoder.feed(b"\x03AB") == [])
+check(decoder.feed(b"C\x00\x01X") == [b"ABC", b"X"])
+check(decoder.feed(b"\x00\x00") == [b""])
+try:
+    decoder.feed(b"\x01\x01")
+except ValueError:
+    pass
+else:
+    raise RuntimeError("invalid length accepted")
+print("PASS: stream framing")
+```
 
-## 6. 練習
+The sample's maximum transient pending input is bounded by the previous incomplete frame plus the allowed chunk. In a real driver, bound each allocation, define EOF with a partial frame, and limit dispatch per event loop iteration. Never read or allocate a claimed length before validation. Endianness should be specified at the wire boundary, not inferred from CPU layout.
 
-1. ATT_MTU=100，notification value理論最大？
-2. QoS1能否讓「馬達多轉一次」的side effect自然去重？
-3. 10 devices各2samples/s，每筆100bytes，1小時payload量？
-4. Retained溫度是否保證現在還有效？
+### Delivery rate and bottlenecks
 
-<details><summary>解答</summary>
+Assume ten devices each produce two samples per second at 100 serialized bytes per sample. Aggregate payload is 10×2×100=2000 B/s, or 7,200,000 bytes per hour ≈6.87 MiB. Network headers, acknowledgment traffic, retransmissions, application indexes, and encryption overhead add costs.
 
-1. 97 bytes，仍受實際stack與其他限制。
-2. 不行；需應用command_id、持久化狀態與執行協定。
-3. 10×2×100×3600=7,200,000bytes，約6.87MiB，不含protocol overhead。
-4. 不保證；需時間與quality判斷。
+Backpressure means preventing an overloaded receiver from accumulating unlimited work. Suppose arrival rate is 120 records/s, service is 100 records/s, and a queue initially has room for 100 records. Under a constant-rate fluid model the queue fills in 100/(120-100)=5 s. For a bursty system, average arrival rate alone does not establish a safe capacity.
+
+## 3. Event-driven firmware and device state
+
+Firmware often reacts to timers, incoming messages, sensor-ready events, or radio status. Event handlers should perform bounded work and delegate long operations to a worker when necessary. Avoid burying retries and long waits inside an event loop; they can block unrelated operations.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Boot
+  Boot --> Idle: initial setup succeeds
+  Idle --> Sampling: sample timer
+  Sampling --> Reporting: valid result
+  Sampling --> Recovering: timeout or error
+  Reporting --> Idle: queued locally
+  Reporting --> Recovering: failure
+  Recovering --> Idle: safe recovery
+  Recovering --> Fault: retry limit reached
+  Fault --> Idle: authorized recovery
+```
+
+**Worked I1:** An illustrative ADC request is expected to complete in 10 ms; firmware declares a 15 ms timeout. At timeout, classify the request as unsuccessful and perform defined cleanup. A completion arriving late must not be mistaken for the next read. Associate the event with a request ID or generation. A timeout value must come from device behavior and scheduling analysis in a real system.
+
+| State | Event | Action |
+| --- | --- | --- |
+| Idle | Sample timer | Issue one request and start deadline tracking |
+| Sampling | Valid current completion | Generate record and move to reporting |
+| Sampling | Old completion | Reject or log without modifying the new request |
+| Sampling | Timeout | Mark error, perform bounded recovery |
+| Reporting | Queue full | Apply documented drop/backpressure policy |
+| Any active state | Reset | Reinitialize local state according to recovery contract |
+
+An event-driven model is not inherently nonblocking, real-time or concurrency-safe. Specify event ownership, queue capacity, timing, and synchronization. Use an independent test model to exercise each edge in the state diagram.
+
+## 4. Bluetooth Low Energy (BLE)
+
+Bluetooth LE is a low-energy wireless technology with multiple layers. Advertising allows a device to send discovery or broadcast information. A connected link enables scheduled communication. GAP defines roles and procedures associated with discovery and connection. ATT provides attribute operations and GATT organizes attributes into services and characteristics.
+
+| Layer | Question | Terms |
+| --- | --- | --- |
+| GAP/link | Who advertises, scans or establishes a connection? | Peripheral, central, broadcaster, observer |
+| ATT/GATT | How are attributes arranged and accessed? | Client, server, service, characteristic, descriptor |
+| Application | What does an attribute represent? | Version, units, scale, flags and validity |
+
+A central/peripheral role is not the same as a GATT client/server role. A GATT server provides attributes that a client can access. A connected device can participate in different application roles. A characteristic may expose read, write, notify or indicate properties subject to access rules.
+
+```mermaid
+sequenceDiagram
+  participant P as Wearable GATT server
+  participant C as Phone GATT client
+  P->>C: Advertising data
+  C->>P: Establish connection
+  C->>P: Discover service and characteristics
+  C->>P: Configure notifications
+  P-->>C: Characteristic value notification
+  P->>C: Characteristic value indication
+  C-->>P: ATT confirmation
+```
+
+Notifications do not require an ATT confirmation. Indications do. A notification is not necessarily equivalent to unacknowledged physical-layer delivery: other layers have their own reliability. Even an ATT confirmation does not prove that an application database stored the measurement.
+
+### Worked I2: payload limits
+
+For an ordinary ATT Handle Value Notification, an ATT_MTU=23 permits up to 20 bytes of value after subtracting one opcode byte and two handle bytes (assuming the implementation and attribute permit that value). At ATT_MTU=247, the analogous value limit is 244 bytes. This calculation does not establish link-layer packet count, actual throughput, device negotiation, or available resources.
+
+**Extended example:** A reading contains six 16-bit channels at 100 Hz, so raw payload is 12×100 = 1200 B/s. At most one such reading fits in a 20-byte notification payload before any additional metadata. With 244 bytes, twenty complete 12-byte readings occupy 240 bytes before metadata. Batching changes delay and loss behavior. If the link cannot deliver the required payload reliably, consider a different data representation, feature calculation, rate, or negotiated parameters. Do not assume a particular notification rate or physical link capacity without measuring it.
+
+### Worked I3: a binary characteristic
+
+Define a signed 16-bit, little-endian temperature value in increments of 0.01 °C. A value of 25.34 °C is 2534 decimal = 0x09E6 = wire bytes E6 09. -5.00 °C is -500 = 0xFE0C in 16-bit two's-complement representation = bytes 0C FE.
+
+```python
+import struct
+
+def check(ok):
+    if not ok:
+        raise RuntimeError("encoding mismatch")
+
+check(struct.pack("<h", 2534) == bytes.fromhex("e609"))
+check(struct.pack("<h", -500) == bytes.fromhex("0cfe"))
+check(struct.unpack("<h", bytes.fromhex("0cfe"))[0] == -500)
+print("PASS: binary temperature encoding")
+```
+
+Document the signedness, byte order, scaling, valid physical range, version, and representation of unavailable data. A UUID identifies an attribute type; it does not communicate all encoding and validity semantics.
+
+### Discovery, timing and power
+
+Short advertising intervals typically trade faster discovery for more radio activity. Connection parameters, PHY, data length, MTU and connection-event scheduling affect effective throughput and energy. Parameters depend on the peer and controller; an application request is not a guarantee that the peer accepts particular settings. Measure end-to-end timing and energy on real hardware.
+
+Pairing, bonding, link encryption and application authorization are different mechanisms. Pairing establishes security relationships/keys under a chosen method, bonding involves retaining keys for future use, and encryption protects a link; application logic must still enforce who may read or change particular data. Follow official stack and profile guidance.
+
+## 5. MQTT messaging and persistent applications
+
+MQTT is a publish/subscribe protocol. A publisher sends application messages to a topic and a broker forwards them according to subscriptions. The payload carries application-defined bytes, not a universally understood measurement format. Topic conventions, identity, quality and timestamp handling are system decisions.
+
+| QoS level | Protocol delivery semantics | Application concern |
+| --- | --- | --- |
+| 0 | At most once | Missing messages are possible |
+| 1 | At least once | Duplicate deliveries are possible |
+| 2 | Exactly-once delivery within the defined MQTT protocol flow | Does not provide a distributed transaction with a database or physical effect |
+
+A retained message stores the latest retained value for a topic under the configured rules. It is not the full history. A retained measurement may be stale, so clients must evaluate its timestamp, validity and applicable expiry. A Last Will can signal an abnormal disconnect under specific conditions; detection depends on connection behavior and configured intervals and is not necessarily immediate. MQTT 5 Clean Start and Session Expiry distinguish starting a new session from how long state survives disconnection.
+
+### Worked I4: repeated operations
+
+A client sends the command "toggle". The receiver toggles the indicator, but the reply is lost. Retrying toggles it again, reversing the intended effect. A command "set indicator ON" is idempotent: repeating it aims for the same resulting state.
+
+For an effect that cannot be made naturally idempotent, an application protocol may use a durable command ID, authorization, state transitions, and recorded result. Acknowledging receipt before durably recording an operation yields different recovery behavior from acknowledging a committed result. Deduplication alone cannot ensure exactly-once physical actuation when the effect and its durable record cannot be made atomic; design explicit reconciliation or idempotent device behavior.
+
+For measurements, a composite key (device_id, boot_id, sequence) can identify one logical sample. A database unique constraint can reject repeated insertion of the same identity. Assign boot identity carefully so reboots cannot accidentally reuse prior IDs. Do not use MQTT Packet Identifier or DUP flag as a permanent application-level sample identity.
+
+```mermaid
+flowchart LR
+  A["Record with application ID"] --> B["Bounded local outbox"]
+  B --> C["Transport and broker"]
+  C --> D["Validate and persist"]
+  D --> E["Application acknowledgement"]
+  E -.-> B
+  classDef storageStage fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  class B,D storageStage;
+```
+
+### Sample schema
+
+Use a versioned representation; below is an example synthetic record, not collected personal data.
+
+```json
+{
+  "schema_version": 1,
+  "device_id": "sim-01",
+  "boot_id": "boot-a",
+  "seq": 17,
+  "sample_time_ms": 340,
+  "time_basis": "device_monotonic_since_boot",
+  "value": 2534,
+  "scale": 0.01,
+  "unit": "degC",
+  "quality": "valid"
+}
+```
+
+A gateway may append receive time and estimate UTC using synchronization. The device's monotonic sample time is not the same as the gateway's wall-clock receive time. Define clock uncertainty and timestamp wrap/restart behavior.
+
+**Original application trace:** A consumer receives sample IDs 10,11,11,12 from the same authenticated device boot session. The expected inserted logical IDs are 10,11,12. A repeat with different content for the same ID is a conflict requiring a policy; blindly accepting or silently replacing it may hide corruption.
+
+```python
+import sqlite3
+
+db = sqlite3.connect(":memory:")
+db.execute(
+    "CREATE TABLE samples (device TEXT, boot TEXT, seq INTEGER, value INTEGER, "
+    "PRIMARY KEY (device, boot, seq))"
+)
+records = [("node-1", "boot-a", 10, 72),
+           ("node-1", "boot-a", 11, 74),
+           ("node-1", "boot-a", 11, 74),
+           ("node-1", "boot-a", 12, 75),
+           ("node-1", "boot-b", 0, 76)]
+for device, boot, seq, value in records:
+    with db:
+        previous = db.execute(
+            "SELECT value FROM samples WHERE device=? AND boot=? AND seq=?",
+            (device, boot, seq)
+        ).fetchone()
+        if previous is None:
+            db.execute("INSERT INTO samples VALUES (?, ?, ?, ?)",
+                       (device, boot, seq, value))
+        elif previous[0] != value:
+            raise ValueError("conflicting payload for duplicate ID")
+rows = db.execute("SELECT device, boot, seq FROM samples ORDER BY boot, seq").fetchall()
+if rows != [("node-1", "boot-a", 10), ("node-1", "boot-a", 11),
+            ("node-1", "boot-a", 12), ("node-1", "boot-b", 0)]:
+    raise RuntimeError("unexpected stored rows")
+print("PASS: application deduplication trace")
+```
+
+The in-memory database is only a single-process illustration. It is not crash-persistent and does not prove concurrency correctness or durable acknowledgements. A real system needs applicable transaction isolation, conflict handling, persistent storage and a defined acknowledgement protocol.
+
+## 6. Disconnection, queueing, and recovery
+
+**Worked I5:** One sample per second serialized to 120 bytes produces 86,400×120=10,368,000 B after 24 hours, approximately 9.89 MiB. Filesystem and database metadata increase this amount. On a small MCU, a full day may be impossible; decide whether to retain aggregates, store recent records, use external storage, or intentionally record loss.
+
+| Fault | Design choice | Test |
+| --- | --- | --- |
+| Broker unavailable | Bounded outbox and backoff | Stop local broker and restart |
+| Duplicate record | Application identity and deduplication | Replay known ID |
+| Out-of-order data | Sequence/timestamp and defined reorder policy | Deliver adjacent events reversed |
+| Stale state | Expiry/quality metadata | Replay old state |
+| Full storage | Reject/newest-drop/oldest-drop according to requirement | Fill capacity |
+| Device reboot | Boot ID, persistent state and recovery | Reinitialize with synthetic state |
+| Invalid certificate | Reject and log cause without disabling verification | Local test invalid peer configuration |
+| Interrupted update | Verification and controlled recovery | Model interrupted stages before board testing |
+
+**Worked I6:** Exponential full-jitter backoff with base 1 s and cap 32 s. At attempt k=0..5, choose a random delay from zero to min(32,2^k) seconds, with upper bounds 1,2,4,8,16,32. Reset the attempt count after relevant success. This is an illustrative engineering policy, not an MQTT requirement. Define count, cap, lifetime, cancellation and retryable conditions; not every error should be retried.
+
+Estimate backlog recovery. A node accumulates 600 records offline; the consumer can drain 20/s while new records arrive at 5/s. Under a constant-rate approximation, recovery of the queued backlog takes 600/(20-5)=40 s. If the producer matches or exceeds service capacity, the backlog never drains without a policy change.
+
+## 7. Embedded system security foundations
+
+Security begins with trust boundaries and a threat model, not merely encryption. Identify what must be protected: device identity, firmware authenticity, access rights, private data, and product availability. Identify the external input paths, authorized users and update process.
+
+```mermaid
+flowchart LR
+  A["Authorized device"] --> B["Validate frame and identity"]
+  B --> C["Authenticated encrypted transport"]
+  C --> D["Authorization and schema checks"]
+  D --> E["Protected storage"]
+  F["Verified update manifest"] --> G["Device update policy"]
+  G --> A
+  classDef trustStage fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class B,C,D,G trustStage;
+```
+
+| Mechanism | Purpose | Does not by itself establish |
+| --- | --- | --- |
+| Bounds/schema validation | Reject malformed input | Source authenticity |
+| CRC/checksum | Detect certain accidental errors | Identity or cryptographic integrity |
+| Cryptographic hash | Fingerprint data | Who created the data |
+| MAC (message authentication code) | Integrity/authenticity with shared secret | Public verifiability or access rights |
+| Digital signature | Verify integrity and authenticity with a trusted key | Confidentiality |
+| TLS | Protect channel and authenticate peer as configured | Application authorization or data retention |
+| Secure boot | Authenticate permitted boot software | Complete application security |
+| Authorization | Grant specific permitted actions | Identity unless established separately |
+| Rollback policy | Restrict disallowed old software versions | Recovery of every possible failure state |
+
+Use established, maintained cryptographic libraries and platform security mechanisms. Do not design custom encryption. Correct certificate validation includes trusted CA/key policy, intended peer identity and relevant certificate validity; turning verification off is not a repair. Administrative credentials and device keys must not be committed to a repository or emitted in logs. Use unique identities, restricted permissions, credential provisioning and revocation workflows appropriate to the product.
+
+### NIST IoT security capability baseline
+
+NISTIR 8259A provides a useful starting point for requirements, not a product certification. Consider the following capability areas:
+
+| Capability area | Example requirement for learning project |
+| --- | --- |
+| Device identification | Unique logical identity with secure provisioning plan |
+| Device configuration | Only authorized entities may change settings |
+| Data protection | Protect sensitive records in transit and storage as appropriate |
+| Logical access to interfaces | Disable or restrict unused interfaces and privileges |
+| Software update | Verify authorized updates and handle interruptions |
+| Cybersecurity state awareness | Record relevant events without disclosing secrets |
+
+For a wearable, minimize sensitive data collection and retention. In this repository, use synthetic data. If a product later handles personal measurements, consider consent, access control, retention/deletion, threat model and relevant legal/product requirements.
+
+### Safe parsing as a security boundary
+
+Given a received buffer of 12 bytes with an application field claiming 100 payload bytes, reject before accessing the purported payload. A valid accidental-error checksum does not make missing bytes present or prove trust. Check both actual length and maximum protocol length, integer arithmetic, schema version and legal values before allocation or processing. Use fuzz or exhaustive small-case tests restricted to your own parser and model.
+
+## 8. Secure software update and lifecycle
+
+An over-the-air (OTA) update changes device software through a remote communication channel. Secure delivery is not enough; verify the update authorization, authenticity, integrity, compatibility and version at the device before booting it.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Current
+  Current --> Downloading: authorized update
+  Downloading --> Checking: complete candidate
+  Downloading --> Current: interrupted transfer
+  Checking --> Candidate: verification succeeds
+  Checking --> Current: verification fails
+  Candidate --> TrialBoot: activate safely
+  TrialBoot --> Confirmed: health criteria pass
+  TrialBoot --> Recovery: health criteria fail
+  Recovery --> Current: authorized recovery
+  Confirmed --> Current: new current version
+```
+
+An A/B design may retain a current slot and a candidate slot. It must define update metadata, activation and recovery with appropriate atomicity, trust and power-loss behavior. A recovery version must still be authorized; rollback protection and fallback recovery have to be designed together. Do not claim support for any boot chain without testing target platform specifics.
+
+**Board-free exercise:** Model these abstract states with a table of accepted events. Inject incomplete download, failed signature verification (a synthetic boolean in the model), interruption before activation, failed candidate health check and repeated recovery. State which transitions are legal and check that the model never activates an unverified candidate. This exercise is about control-state correctness; it does not implement signature verification or prove a physical device is secure.
+
+## 9. Industrial IoT and operational reliability
+
+Industrial devices often have long service lives, intermittent connectivity, asset identity requirements, maintenance windows and calibration obligations. An application dashboard may support monitoring and analytics, but generic network/cloud connectivity does not provide a bounded real-time control channel. Place time-critical physical feedback in an appropriate local controller and use network telemetry/management under defined constraints.
+
+| Concern | Implication |
+| --- | --- |
+| Asset identity | Associate measurements with correct machine, component and calibration |
+| Offline operation | Define what functionality continues without network |
+| Maintenance | Versioning, diagnostics and safe scheduled updates |
+| Safety/security boundaries | Constrain remote privileges; local fail-safe behaviors |
+| Quality | Track missing, stale, uncertain or invalid data |
+| Scale | Broker capacity, queueing, backpressure and observability |
+
+**Worked I7:** A synthetic normalized vibration RMS changes from 0.2 to 0.6. This may justify an inspection alert if a threshold is specified, but it does not by itself establish a fault or predict bearing life. Separate raw signal, derived feature, alert, inspection and outcome. Quantify false alerts and missed detections against relevant independent evidence.
+
+A digital twin is a model associated with a physical asset and data. A purely synthetic system is more accurately described as a simulator or virtual node until an actual asset is connected and modeled. A visually impressive dashboard is not proof of prediction accuracy.
+
+### Monitoring metrics
+
+| Metric | Define before collecting |
+| --- | --- |
+| Delivery success | Logical accepted records / eligible generated records |
+| End-to-end latency | Sample event to specified consumer application event |
+| Duplicate rate | Duplicate logical record arrivals / total arrivals |
+| Drop rate | Number intentionally discarded / generated in a stated window |
+| Data age | Consumer time minus estimated sample time with clock uncertainty |
+| Reconnection time | Start event, success event and network conditions |
+| Energy per useful record | Energy boundary and successful record count |
+
+## 10. Practical portfolio lab: resilient local telemetry
+
+The [project guide](Projects.md) describes a planned offline-capable local IoT pipeline. Work in stages.
+
+1. **Synthetic device.** Produce deterministic sensor records; version the format and include sequence, boot identity, units and quality.
+2. **Parser tests.** Validate lengths, malformed fields, invalid ranges and partial stream chunks.
+3. **Local consumer.** Confirm duplicate identity handling and explicit payload conflicts.
+4. **Bounded outbox.** Define capacity, drop policy, persistence and application acknowledgement.
+5. **Fault simulator.** Disconnect/reconnect, replay, reorder, expire and restart. Use a repeatable event schedule.
+6. **Local broker.** Run an appropriately configured Eclipse Mosquitto instance on localhost and send synthetic records; do not expose unauthenticated services.
+7. **Measurement.** Save timestamps, generated/accepted/dropped counters, resource use and configuration. Compare QoS settings under the same conditions and report the scope of the guarantees.
+8. **Optional real BLE.** Connect a compatible development board and phone only when available; verify actual GATT and radio behavior. Add measured power and throughput separately.
+
+Acceptance criteria: no invalid record is dereferenced beyond its bounds; duplicates follow declared application semantics; disconnection never produces unbounded growth; queue-full behavior is observable; reboot/replay behavior is documented; time basis, units and quality are preserved; tests can be rerun. The local examples do not demonstrate completed BLE hardware, real secure transport, OTA deployment, or production-level industrial reliability.
+
+## 11. Exercises
+
+1. ATT_MTU=100. What is the ordinary notification value bound assuming other limits allow it?
+2. A receiver performs "toggle indicator" twice because of a lost acknowledgement. What is a more robust command semantics?
+3. Ten nodes each produce two 100-byte records per second. How many payload bytes per hour?
+4. Does a retained temperature necessarily represent the current temperature?
+5. A TCP read returns only one of two header bytes. Should the application discard the stream data or process it as a complete message?
+6. A connection with TLS is authenticated but a user requests a forbidden configuration change. What additional mechanism is required?
+7. A queue has 50 records, incoming rate 5/s and outgoing rate 15/s. When does backlog reach zero in the constant-rate model?
+8. Why might application-level deduplication still be insufficient for a non-idempotent external effect?
+9. What evidence distinguishes a host-based IoT simulation from a tested wearable communication system?
+10. A value reported at gateway receipt time may have been measured much earlier. Which fields are needed to establish freshness?
+
+<details><summary>Worked answers</summary>
+
+1. 97 bytes under the stated overhead/assumptions; other protocol and stack constraints remain.
+2. Set the indicator to a specified state. For other effects use a documented identity, durable state and recovery protocol.
+3. 7,200,000 bytes, about 6.87 MiB before overhead.
+4. No. Evaluate timestamp, validity and expiry.
+5. Neither: accumulate the partial header, validate after receiving it, then wait for the declared payload.
+6. Application authorization, scoped to the identity and requested operation.
+7. 50/(15-5)=5 seconds.
+8. A crash between the physical effect and durable completion record can leave ambiguity. The architecture needs idempotency, transactional support where possible, or reconciliation.
+9. Board and peer identification, negotiated link parameters, actual radio observations, measured throughput/latency/energy, test inputs and limitations.
+10. Device identity/boot ID, sequence, sample timestamp and time basis, synchronization/uncertainty, receive timestamp, validity and expiry policy.
 
 </details>
 
-| ID | 來源 | 範圍 |
-| --- | --- | --- |
-| I1 | [CU ECEE course catalog](https://catalog.colorado.edu/graduate/colleges-schools/engineering-applied-science/programs-study/electrical-computer-and-energy-engineering/) | ECEN5823公開描述 |
-| I2 | [Bluetooth SIG LE Primer](https://www.bluetooth.com/bluetooth-le-primer/) | GAP、ATT、GATT與資料操作 |
-| I3 | [OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) | §4.3 QoS、retain、session、Will |
-| I4 | [CU Industrial IoT公開概述](https://www.colorado.edu/ali/developing-industrial-internet-things-specialization) | 工業應用學習方向；非校內5773逐堂課程替代 |
-| I5 | [Eclipse Mosquitto官方下載](https://mosquitto.org/download/) | 本機broker，macOS安裝入口 |
+## 12. Open standards, official references, and scope
 
-P4為planned，未宣稱完成BLE硬體、TLS deployment或OTA。
+- [CU ECEE graduate course catalog](https://catalog.colorado.edu/graduate/colleges-schools/engineering-applied-science/programs-study/electrical-computer-and-energy-engineering/) and [ECEN course descriptions](https://catalog.colorado.edu/courses-a-z/ecen/): ECEN 5823 embedded firmware scope.
+- [Bluetooth SIG LE Primer](https://www.bluetooth.com/bluetooth-le-primer/) and [GATT specification](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v6.3/out/en/host/genericattribute-profile-gatt-.html): BLE roles, attribute procedures and supported behaviors; select actual stack/core version for implementation.
+- [RFC 9293: TCP](https://www.rfc-editor.org/rfc/rfc9293.html), [RFC 768: UDP](https://www.rfc-editor.org/rfc/rfc768.html), [RFC 8446: TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): transport and channel security specifications.
+- [OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html): protocol flows, QoS, session state, retained messages and Will.
+- [NISTIR 8259A](https://csrc.nist.gov/pubs/ir/8259/a/final) and [NISTIR 8259 Rev. 1](https://csrc.nist.gov/pubs/ir/8259/r1/final): IoT device security capabilities and manufacturer activities.
+- [SEI CERT C](https://wiki.sei.cmu.edu/confluence/display/c/SEI+CERT+C+Coding+Standard): safe C input and memory handling.
+- [CU Developing Industrial IoT specialization](https://www.colorado.edu/ali/developing-industrial-internet-things-specialization): related public industrial learning direction, not a substitute for a specific graduate syllabus.
+- [Eclipse Mosquitto](https://mosquitto.org/download/): local broker tooling.
 
-## 7. 實作深化｜掉線／重傳不是單靠 QoS 就能解決
-
-**原創題 I7：** gateway 收到 (device 1, seq 10)、(1,11)、重傳 (1,11)、(1,12)。若資料要計入一次，應保留 application-level sequence/idempotency key，採用有明確 retention 的去重與確認策略。只檢查 MQTT Packet Identifier 或 DUP flag 不能代替業務 ID；packet id 可能被重用。QoS 的保證範圍也不是資料庫交易完成。
-
-~~~mermaid
-flowchart LR
- E["Device event + seq"] --> Q["Bounded offline store"]
- Q --> M["Transport / broker"]
- M --> D["Dedup + persistence"]
- D --> K["App-level acknowledgement"]
- K -.-> Q
-~~~
-
-練習：模擬重複、掉序、重開機、queue full（不需要連雲端帳號），寫明何時清除已確認資料、如何避免無限重試、是否容許資料遺失。Security／privacy baseline 用 [NISTIR 8259A](https://csrc.nist.gov/pubs/ir/8259/a/final) 作需求起點；對照 [Bluetooth SIG LE primer](https://www.bluetooth.com/bluetooth-le-primer/) 與 [MQTT 5.0 §4.3](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)。穿戴裝置的資料流與功耗例題見 [Wearable Systems](10_Wearable_Systems_and_Embedded_AI.md)。
+All numerical examples, diagrams and synthetic records are independently constructed for teaching. Device hardware, network deployment and production security require separate evidence; no real measurements or deployment are claimed by this notebook.
