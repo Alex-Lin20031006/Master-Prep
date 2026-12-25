@@ -339,7 +339,7 @@ sequenceDiagram
 
 Keep relevant state while offline only within a bounded capacity. Define whether old records are lost, aggregated or persisted; record loss and application acknowledgements. See the [IoT workbook](04_IoT_Firmware_and_Industrial_IoT.md) for detailed deduplication and protocol security.
 
-**Worked W5:** Mutually exclusive 1 s states on one modeled battery rail: radio 9 mA×4 ms, MCU 3 mA×6 ms, sleep 0.012 mA×990 ms. Weighted mean = (36+18+11.88)/1000=0.06588 mA=65.88 µA. Ideal 120 mAh / 0.06588≈1821.49 h (75.9 days). This is not physical runtime. If a 2 ms 9 mA retry replaces 2 ms sleep, add (9-0.012)×2/1000=0.017976 mA, new 0.083856 mA ≈83.856 µA. Ideal duration falls to about 1431.03 h. Model sensor current, regulator, wake-up, transmission overhead, actual battery capacity, and peak current separately.
+**Worked W5:** Mutually exclusive 1 s states on one modeled battery rail: radio 9 mA×4 ms, MCU 3 mA×6 ms, sleep 0.012 mA×990 ms. Weighted mean = (36+18+11.88)/1000=0.06588 mA=65.88 µA. Ideal 120 mAh / 0.06588≈1821.49 h (75.9 days). This is not physical runtime. If a 2 ms 9 mA retry replaces 2 ms sleep, add (9-0.012)×2/1000=0.017976 mA, new 0.083856 mA ≈83.856 µA. Ideal duration falls to about 1431.02 h. Model sensor current, regulator, wake-up, transmission overhead, actual battery capacity, and peak current separately.
 
 For an event detector reporting once a second versus batching once every ten seconds, compare energy per successfully stored event and detection-to-display delay. If a longer connection interval or local inference reduces radio usage, measure the changed compute/sensing energy as well. Do not assume all processing-on-device designs save power in every workload.
 
