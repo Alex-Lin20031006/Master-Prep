@@ -547,3 +547,16 @@ if __name__ == "__main__":
 | A19 | [GCC: Volatiles](https://gcc.gnu.org/onlinedocs/gcc/Volatiles.html)：volatile 並非一般記憶體排序屏障；[WG14 N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) §5.1.2.4：C 執行緒與 data races |
 
 **可信度與界線：** 一手來源仍可能簡化概念或有筆誤。本篇採明確假設並交叉比對；具體 CPU 的時序、cache geometry、memory ordering 或 SIMD 支援，應再查該型號官方手冊。未做實機量測的內容不標示成 benchmark 結論。
+
+## 補充練習｜先看資料流，再決定優化什麼
+
+**原創例 A13：** 假設一個每秒 200 筆樣本的資料流，每次處理需 0.6ms CPU time。如果改良計算使它快 2 倍，每秒 CPU time 由 120ms 降為 60ms，即 12%→6% 的單核理想 CPU utilization（不含取樣、ISR、OS 等成本）。若原本系統最長延遲是排隊和通訊等待，這不代表整體反應時間跟著減半。
+
+| 問題 | 該看 |
+| --- | --- |
+| 算得慢？ | CPU time、hot function、instruction count |
+| 資料搬不動？ | bandwidth、cache miss、copy cost |
+| Timing 不穩？ | deadline miss、queue depth、jitter |
+| 耗電多？ | 每次服務能量、active/sleep 時段、rail |
+
+練習：定義兩個不同 benchmark：相同輸入與輸出驗證下，一個測單筆 latency，另一個測 steady-state throughput。報 min/median/p99/max、warm-up 與配置；不要只選最佳一次結果。「我量到」和「模型估算」分開寫。延伸 [Embedded Systems Architecture](ESE_Core/08_Embedded_Systems_Architecture.md) 與 [Verification & Reliability](ESE_Core/09_Verification_and_Reliability.md)。本題是模型、自編；非板級量測。
