@@ -164,3 +164,11 @@ Setpoint r與measurement y的error e=r−y；controller產生u，經driver與pla
 | M4 | [Michigan CTMS Motor Speed](https://ctms.engin.umich.edu/CTMS/?example=MotorSpeed&section=SystemModeling)及[System Analysis](https://ctms.engin.umich.edu/CTMS/?example=MotorSpeed&section=SystemAnalysis) | 公開模型與steady-state數值；本次全文抓取受403限制，參數／方程由官方索引可見內容交叉核對與代數重算 |
 
 模型與例題已有數值驗算；motor hardware、閉迴路實測與P6工具為planned。
+
+## 7. 實作深化｜從 raw code 到可信的物理量
+
+**原創題 S7：** 12-bit ideal ADC，參考 3.3 V，以 code×Vref/4096 教學模型計算，code 2048→1.65V；若 sensor 的線性靈敏度與 offset 未知，不能直接把電壓宣稱為溫度、心率或加速度。先查 scale、誤差及 unit，再做 reference 校正。
+
+對 100 Hz 取樣的信號，70 Hz 成分可能折返 30 Hz；取樣前類比濾波的必要性見 [Electronics & Signals](../Electronics_and_Signals.md) §5。不要只靠事後平滑修正已經 alias 的資料。
+
+練習：合成樣本 8,12,15,9,11，N=3 的 moving average。先重算完整視窗後再用 running sum；結果 11.67、12、11.67。若 window 未滿，定義 no result 或按有效樣本數算（不要除零）。接著在報告描述延遲與寬度取捨。參考 [MIT sampling](https://ocw.mit.edu/courses/6-003-signals-and-systems-fall-2011/resources/lecture-21-sampling/) 與 [UT Austin ADC and data acquisition](https://users.ece.utexas.edu/~valvano/mspm0/ebook/Ch7_ADC.htm)。[Wearable Systems](10_Wearable_Systems_and_Embedded_AI.md) 提供應用及自學延伸。
