@@ -183,3 +183,24 @@ Zephyr `native_sim` 產生 Linux executable，不是原生 macOS target，也不
 | R4 | [Zephyr native_sim](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html) | 模擬時間、Linux host 與限制 |
 
 `examples/check_models.py` 重算 R2–R4；P2 完整排程工具為 planned。
+
+## 7. 實作深化｜ISR、queue 與 worker 的責任切分
+
+~~~mermaid
+sequenceDiagram
+ participant T as timer/IRQ
+ participant I as ISR
+ participant Q as bounded queue
+ participant W as worker task
+ T->>I: event
+ I->>Q: nonblocking enqueue
+ I-->>T: acknowledge & return
+ Q-->>W: unblock
+ W->>W: process, update stats
+~~~
+
+ISR 通常應短小、有界，處理必要事件，把較重的工作移給 worker。FreeRTOS 有專門的 FromISR API，需符合 port 的中斷優先序限制；當喚醒更高優先 task 時，按 port 要求處理 context switch。不能讓 ISR 在一般 mutex 或阻塞 API 裡等待。
+
+**自編例 R8：** 固定優先度模型，高優先 task (C,T)=(1,5) ms，低優先 task C=2 ms、B=1 ms、D=10ms。低優先 R 初值3→ 3+ceil(3/5)×1=4→4，符合 D。若 C+B=5ms 且 D=4ms，立即判定 miss。這不等於整台 RTOS 板測結果。
+
+練習：使用單執行緒模型或 Python 事件序列，當 queue full 時增加 drop counter；設計停頓與恢復案例，計算 drop 數，不能隨意改成無界 queue。實驗需求／時序檢核見 [Verification](09_Verification_and_Reliability.md)。[check_practical_models.py](examples/check_practical_models.py) 重算兩個 RTA 案例。來源 [FreeRTOS task notification FromISR](https://freertos.org/Documentation/02-Kernel/04-API-references/05-Direct-to-task-notifications/07-xTaskNotifyFromISR)、[FreeRTOS queue receive from ISR](https://www.freertos.org/Documentation/02-Kernel/04-API-references/06-Queues/10-xQueueReceiveFromISR)。
