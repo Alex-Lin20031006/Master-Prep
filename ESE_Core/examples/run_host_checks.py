@@ -20,6 +20,7 @@ PYTHON_TESTS = (
     "signals/alias_demo.py",
     "signals/filter_comparison.py",
     "signals/feedback_sim.py",
+    "signals/math_dsp.py",
     "advanced/expression_parser.py",
     "advanced/bounded_queue_model.py",
     "advanced/finite_ring_check.py",
