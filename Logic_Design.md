@@ -1082,3 +1082,16 @@ Asynchronous reset 的 assert 不需 clock，但 deassert 應按 domain 安排�
 更多有公開解答的練習可見 [MIT 6.004 Spring 2009 — Tutorial Problems](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/pages/tutorial-problems/)。2009 與 2017 課程順序不完全相同，請按主題對照，不把兩年的題號當成相同。
 
 **本次驗證界線：** Python 檢查程式用來實際驗證 L10/L11 的化簡、L23 的轉移方程式及長度 0–12 的全部輸入序列；數值、真值表與 counter 週期另行重算。HDL 範例尚未執行 RTL simulation、synthesis、STA 或板級測試。後續若完成，應補上工具版本、測試向量、時序約束與結果。
+
+## 補充練習｜用表格把感測器有效旗標做成 FSM
+
+**原創例 L30：** 串流介面每個時脈有 valid、ready 兩個 1-bit 訊號。只有兩者皆為 1 時，當前資料才成功轉移。系統能在背壓期間維持資料，且只在 handshake 時遞增 transferred_count。
+
+| cycle | valid | ready | data | handshake | 累計次數（由0開始） |
+| --- | ---: | ---: | --- | ---: | ---: |
+| 0 | 1 | 0 | A | 0 | 0 |
+| 1 | 1 | 1 | A | 1 | 1 |
+| 2 | 1 | 1 | B | 1 | 2 |
+| 3 | 0 | 1 | 無效 | 0 | 2 |
+
+不要一看到 valid 就遞增；也不要在 cycle 0→1 受背壓時換掉 A。這是建立真正可驗證硬體控制的起點，可用四行 truth table 或 testbench 檢查。另需釐清 reset 及同步 clock 的假設；跨 clock domain 需要不同同步／FIFO 架構。延伸 [FPGA](ESE_Core/07_Programmable_Logic_Embedded_Design.md)、[驗證](ESE_Core/09_Verification_and_Reliability.md)、[AMD UG949 CDC](https://docs.amd.com/r/2024.1-English/ug949-vivado-design-methodology/Clock-Domain-Crossing)。本題自編，未聲稱 RTL 模擬。
