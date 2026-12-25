@@ -176,3 +176,18 @@ BLE primer是標準組織教學文件；MQTT是規格，並非有統一課後題
 | I5 | [Eclipse Mosquitto官方下載](https://mosquitto.org/download/) | 本機broker，macOS安裝入口 |
 
 P4為planned，未宣稱完成BLE硬體、TLS deployment或OTA。
+
+## 7. 實作深化｜掉線／重傳不是單靠 QoS 就能解決
+
+**原創題 I7：** gateway 收到 (device 1, seq 10)、(1,11)、重傳 (1,11)、(1,12)。若資料要計入一次，應保留 application-level sequence/idempotency key，採用有明確 retention 的去重與確認策略。只檢查 MQTT Packet Identifier 或 DUP flag 不能代替業務 ID；packet id 可能被重用。QoS 的保證範圍也不是資料庫交易完成。
+
+~~~mermaid
+flowchart LR
+ E["Device event + seq"] --> Q["Bounded offline store"]
+ Q --> M["Transport / broker"]
+ M --> D["Dedup + persistence"]
+ D --> K["App-level acknowledgement"]
+ K -.-> Q
+~~~
+
+練習：模擬重複、掉序、重開機、queue full（不需要連雲端帳號），寫明何時清除已確認資料、如何避免無限重試、是否容許資料遺失。Security／privacy baseline 用 [NISTIR 8259A](https://csrc.nist.gov/pubs/ir/8259/a/final) 作需求起點；對照 [Bluetooth SIG LE primer](https://www.bluetooth.com/bluetooth-le-primer/) 與 [MQTT 5.0 §4.3](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)。穿戴裝置的資料流與功耗例題見 [Wearable Systems](10_Wearable_Systems_and_Embedded_AI.md)。
