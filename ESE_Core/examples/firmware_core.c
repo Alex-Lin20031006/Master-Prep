@@ -1,9 +1,16 @@
 /* Original teaching example: single-threaded only, no MMIO. */
-#include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+/* Unlike assert, CHECK always evaluates its expression, including with
+ * NDEBUG. Only use CHECK within main (which returns an int). */
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "FAIL at line %d: %s\n", __LINE__, #expr); \
+        return 1; \
+    } \
+} while (0)
 #define CAP 8u
 struct ring { uint8_t data[CAP]; size_t head, tail; };
 static bool push(struct ring *r, uint8_t v) {
@@ -29,20 +36,28 @@ int main(void) {
     struct ring r = {{0}, 0, 0}; uint8_t v = 0;
     uint16_t decoded = 0; uint32_t sum = 0;
     const uint8_t bytes[] = {0x34, 0x12};
-    assert(decode_u16_le(bytes, 2, &decoded) && decoded == 4660);
-    assert(!decode_u16_le(bytes, 1, &decoded));
-    assert(!decode_u16_le(NULL, 2, &decoded));
-    assert(add_u32(1, 2, &sum) && sum == 3);
-    assert(!add_u32(UINT32_MAX, 1, &sum));
-    assert(!pop(&r, &v));
+    CHECK(decode_u16_le(bytes, 2, &decoded) && decoded == 4660);
+    CHECK(!decode_u16_le(bytes, 1, &decoded));
+    CHECK(!decode_u16_le(NULL, 2, &decoded));
+    CHECK(decoded == 4660);
+    CHECK(!decode_u16_le(bytes, 2, NULL));
+    CHECK(add_u32(1, 2, &sum) && sum == 3);
+    CHECK(!add_u32(UINT32_MAX, 1, &sum));
+    CHECK(sum == 3);
+    CHECK(!add_u32(1, 2, NULL));
+    CHECK(add_u32(UINT32_MAX, 0, &sum) && sum == UINT32_MAX);
+    CHECK(!pop(&r, &v));
     for (unsigned round = 0; round < 100; ++round) {
-        for (unsigned i = 0; i < CAP - 1; ++i) assert(push(&r, (uint8_t)i));
-        assert(!push(&r, 99));
+        for (unsigned i = 0; i < CAP - 1; ++i) CHECK(push(&r, (uint8_t)i));
+        CHECK(!push(&r, 99));
         for (unsigned i = 0; i < CAP - 1; ++i) {
-            assert(pop(&r, &v)); assert(v == i);
+            CHECK(pop(&r, &v)); CHECK(v == i);
         }
-        assert(!pop(&r, &v));
+        CHECK(!pop(&r, &v));
     }
+#ifdef DELIBERATE_TEST_FAILURE
+    CHECK(false);
+#endif
     puts("PASS: decode, overflow guard, ring full/empty/wrap-around");
     return 0;
 }

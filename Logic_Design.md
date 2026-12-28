@@ -1,80 +1,71 @@
-# Logic Design｜邏輯設計學習筆記
+# Logic Design and Programmable Logic for Embedded Systems
 
-## 入門導讀｜從「判斷」走到「會記憶的電路」
+> A complete learning workbook from binary representation and logic gates through synchronous circuits, finite-state machines, RTL, FPGA data paths and verification. The former Programmable Logic Embedded System Design notes are integrated into Chapters 9–11. All numerical examples are teaching models unless otherwise labeled. No commercial FPGA timing or physical board measurement is implied.
 
-先讀 [共通基礎](Foundations.md)。邏輯設計的核心不是背符號，而是把需求變成能檢查的規則，再把規則實作成電路。例如「門關好而且啟動鍵按下才運轉」就是 AND；「任一警報成立就停止」就是 OR。
+[Study roadmap](README.md) | [Computer organization and architecture](Computer_Architecture.md) | [Embedded system design](ESE_Core/01_Embedded_System_Design.md) | [Verification](ESE_Core/09_Verification_and_Reliability.md) | [Project roadmap](ESE_Core/Projects.md)
 
-| 本篇階段 | 新名詞的白話意思 | 讀完能做什麼 |
+## How to use this workbook
+
+A digital circuit is a specification implemented in physical components. Start with an ordinary requirement, decide which values are inputs and outputs, and write their meaning. Then ask whether the output depends on the current input alone or requires remembering earlier events. That question determines whether a combinational circuit suffices or a state machine is needed.
+
+For example, an indicator lights if a door is closed (D=1) and a button is pressed (S=1): M=D AND S. Only one of four input combinations lights it. If a momentary press should keep the indicator on until another event, introduce state and define reset and transition rules.
+
+| Route | Concepts | Evidence of learning |
 | --- | --- | --- |
-| CH0–1 表示與判斷 | logic level：把電壓範圍當成 0/1；gate：實作布林規則的電路 | 列出輸入、輸出與位元意義 |
-| CH2–3 化簡 | Boolean：只有真假值的代數；minterm：指定一種完整輸入組合 | 寫真值表並化簡 |
-| CH4 組合元件 | MUX：多選一資料選擇器；decoder：把編號轉成選擇訊號 | 用元件組成加法與選擇功能 |
-| CH5–6 記憶與時間 | latch：特定電位時透明；flip-flop：特定邊緣取樣 | 追蹤每次時脈後保存什麼 |
-| CH7 控制 | FSM：有限狀態機；transition：由一個狀態轉到另一個 | 描述需要記住過去的行為 |
-| CH8–9 系統與實作 | datapath：處理資料的路徑；HDL：描述硬體的語言 | 把計算、控制與時間連起來 |
+| CH0–1 | Digital levels, encoding, addition, signedness | Decode bit patterns and compute full-width results |
+| CH2–3 | Boolean identities, canonical expressions, Karnaugh maps | Derive and check a minimized expression |
+| CH4 | MUX, decoding, adders, comparators, ALU | Draw a combinational datapath |
+| CH5–6 | Latches, flip-flops, timing, counters | Predict state at each edge and compute timing slack |
+| CH7–8 | Finite-state machines, memory and data paths | Design a stream-processing controller and trace it |
+| CH9–11 | SystemVerilog, FPGA, valid/ready, FIFO, CDC and tools | Run self-checking testbenches and make evidence-based claims |
 
 ```mermaid
 flowchart TD
- A[文字需求] --> B[真值表或狀態表]
- B --> C[組合邏輯]
- B --> D[狀態暫存器]
- D --> C
- C --> D
- C --> E[輸出]
- F[時脈] --> D
+    R["Requirement in words"] --> S["Truth table or state table"]
+    S --> B["Combinational equations"]
+    S --> Q["State register if needed"]
+    Q --> B
+    B --> Q
+    B --> Y["Outputs"]
+    C["Clock and reset"] --> Q
+    Y --> V["Check against expected behavior"]
 ```
 
-### 先做一個不含新公式的例子
+Notation: X denotes an input, Y an output, Q present state and Q+ next state. A prime or overbar means NOT, juxtaposition AND, plus OR and XOR is exclusive OR. A minterm sum uses OR; a maxterm product uses AND. In this workbook an effective edge is the sampling edge specified by the interface. Trace the inputs immediately before that edge, then update state after it. Do not infer hardware order from the order of software-like statements.
 
-門關好 `D=1`，啟動按下 `S=1`，馬達允許 `M=1`。定義 `M=D AND S`。四種輸入只有 `D=1,S=1` 得到 1。這是組合規則：放開 S 後就停止。若希望放開後仍運轉，就必須新增「目前是否運轉」的狀態，並指定停止事件。**是否需要記住過去，決定是否需要循序電路。**
+## CH0 — Digital abstraction and basic logic
 
-> [!NOTE]
-> 電路中的「現在」不是零延遲。輸入改變後，訊號經過邏輯閘要花時間，稱 propagation delay（傳播延遲）。時脈的作用是讓儲存元件在約定時刻取樣，給中間運算足夠時間穩定。
+### 0.1 A bit is implemented by a physical signal
 
-### 看懂後面公式的字母
+Analog signals vary continuously. Digital abstraction assigns ranges of physical quantities to logic values, not just single exact voltages.
 
-`X` 常表示輸入，`Y` 常表示輸出，`Q` 表示目前儲存的狀態，`Q_next` 表示下一次更新後的狀態。`f(X)` 的意思是「輸出依輸入規則決定」，不是相乘。`Σm` 是把指定 minterms 以 OR 組合；`ΠM` 是把指定 maxterms 以 AND 組合。這些記法在布林章節再展開。
-
-> [!TIP]
-> 讀時序圖時先在每個有效時脈邊緣畫一條直線，再讀取邊緣前的輸入，最後標出邊緣後的 Q。不要沿著程式碼順序猜硬體時間。
-
-**暖身與答案：** 門關好後只閃一下啟動鍵，是否會持續運轉？上面的組合規則不會。需要加入一個「運轉中」狀態。這也說明電梯、售票機和通訊控制器為何常使用 FSM。
-
-
-## CH0 Concepts
-
-### 0.1 數位訊號仍然由實體電路承載
-
-- Analog signal 可以連續變化
-- digital abstraction 把一定範圍的實體量視為 0 或 1。
-
-> [!WARNING]
-> - **不是每個數位系統都用 0 V／5 V，也不是邏輯 1 必須等於電源電壓。** 必須看元件的輸入、輸出與供電規格。
-
-| 參數 | 意義 |
+| Quantity | Meaning |
 | --- | --- |
-| $V_{IL,max}$ | 保證辨識為 LOW 的最高輸入電壓 |
-| $V_{IH,min}$ | 保證辨識為 HIGH 的最低輸入電壓 |
-| $V_{OL,max}$ | LOW 輸出的最高保證電壓 |
-| $V_{OH,min}$ | HIGH 輸出的最低保證電壓 |
+| VIL,max | Highest guaranteed LOW input voltage |
+| VIH,min | Lowest guaranteed HIGH input voltage |
+| VOL,max | Highest guaranteed LOW output voltage |
+| VOH,min | Lowest guaranteed HIGH output voltage |
 
-介於輸入 LOW 與 HIGH 保證範圍之間的電壓，不能保證被判成哪個值。Noise margin 是輸出保證與輸入需求之間的餘裕，不是可以任意超過 absolute maximum ratings 的許可。
+The range between guaranteed input thresholds is not promised to decode consistently. The output guarantee and input requirement determine noise margin. Logic 1 need not be equal to the supply, and different families have different thresholds. Never infer an input's absolute-maximum rating from a logic-level margin.
 
-- **例題 L01：noise margin。** 假設某介面的 $V_{OH,min}=2.9$ V, $V_{IH,min}=2.0$ V, $V_{IL,max}=0.8$ V, $V_{OL,max}=0.3$ V：
+**L01 — Noise margin.** Let VOH,min=2.9 V, VIH,min=2.0 V, VIL,max=0.8 V and VOL,max=0.3 V.
 
 $$NM_H=2.9-2.0=0.9\ V,\qquad NM_L=0.8-0.3=0.5\ V$$
 
-### 0.2 真值表與基本邏輯閘
+These are modeled guaranteed margins under the corresponding specified supply, load and temperature conditions. They do not mean it is safe to exceed an input rating by that amount. See [MIT digital abstraction](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c2/c2s1/).
 
-- n 個獨立 binary inputs 有 $2^n$ 種輸入組合。Truth table 必須列出所有允許的組合。
+```mermaid
+flowchart LR
+    A["Output driver: LOW or HIGH guarantee"] --> B["Physical interconnect"]
+    B --> C["Receiver input threshold"]
+    C --> D{"Within a guaranteed input range?"}
+    D -->|Yes| E["Digital 0 or 1"]
+    D -->|No| F["Not a guaranteed logic interpretation"]
+```
 
-> [!NOTE]
-> 符號:
-> - $\overline A$ 或 A' 是 NOT
-> - AB 是 AND
-> - A+B 是 OR
-> - $A\oplus B$ 是 XOR
-> - 布林式的 + 不是整數加法。
+### 0.2 Truth tables and gates
+
+n independent binary inputs have 2^n combinations. A truth table lists every permitted combination.
 
 | A | B | AND | OR | XOR | NAND | NOR | XNOR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -83,44 +74,40 @@ $$NM_H=2.9-2.0=0.9\ V,\qquad NM_L=0.8-0.3=0.5\ V$$
 | 1 | 0 | 0 | 1 | 1 | 1 | 0 | 0 |
 | 1 | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
 
-NOT 把 0 變 1、1 變 0。兩輸入 XOR 表示兩者不同；多輸入串接 XOR 表示 1 的數量為奇數，不是「只能有一個 1」。
+NOT maps 0 to 1 and 1 to 0. XOR of two inputs reports inequality. Chaining XOR over more than two inputs reports odd parity, not exactly one set bit. Example: 1 XOR 1 XOR 1 =1.
 
-### 0.3 是否需要記憶過去？
+### 0.3 Combinational versus sequential
 
-| 類型 | 數學觀點 | 例子 |
+| Class | Mathematical model | Example |
 | --- | --- | --- |
-| Combinational | $Y=f(X)$，輸入穩定後輸出確定 | 加法器、資料選擇器 |
-| Sequential | $Q_{next}=g(Q,X)$ | 計數器、密碼鎖、通訊協定控制器 |
+| Combinational | Y=f(X) once inputs and outputs settle | Adder, selector |
+| Sequential | Q+=g(Q,X), output may depend on Q and X | Counter, protocol controller |
 
-電梯只看「現在按哪個樓層」不足以決定動作，還要知道目前位置、方向與門的狀態。這些需要保留的資訊就是 state。組合邏輯也有傳播延遲；「沒有記憶」不表示「零時間」。[R3]
+An elevator needs current floor, door state and direction, not just the current requested floor. Those remembered quantities are state. Combinational logic still takes finite time to settle; absence of memory does not imply zero delay.
 
 <a id="ld-1"></a>
 
-## CH1 — Number Systems：數字與編碼
+## CH1 — Number systems and representation
 
-### 1.1 Binary、hexadecimal、bit 與 byte
+### 1.1 Binary, hexadecimal, bits and bytes
 
-Binary 使用 0、1；hexadecimal 使用 0–9、A–F。一個 hex digit 對應四個 bits。Byte 在本篇定義為 8 bits；word 的寬度依系統而定。
+A binary digit is one bit, a hexadecimal digit groups four bits. This workbook assumes eight-bit bytes. Word size is defined by the representation or device.
 
 $$1011_2=1\times2^3+0\times2^2+1\times2+1=11_{10}$$
 
 | Binary | Hex | Decimal |
 | --- | --- | --- |
-| `1010 1111` | `0xAF` | 175 |
-| `0010 1101` | `0x2D` | 45 |
-| `0000 1111` | `0x0F` | 15 |
+| 1010 1111 | 0xAF | 175 |
+| 0010 1101 | 0x2D | 45 |
+| 0000 1111 | 0x0F | 15 |
 
-**教科書型例題 L02：將 45 轉二進位。** 重複除以 2，餘數依序為 1、0、1、1、0、1；由最後讀回來得到 `101101`。若指定 8-bit unsigned，寫成 `00101101`。用 $32+8+4+1=45$ 驗算。[R4]
+**L02 — Convert 45 to binary.** Repeated division by two gives remainders 1,0,1,1,0,1. Reverse them: 101101. For an eight-bit unsigned representation, write 00101101. Check 32+8+4+1=45.
 
-### 1.2 Binary addition
+### 1.2 Binary addition and half adder
 
-1+1=$10_2$；1+1+1=$11_2$。要同時記錄 sum bit 與 carry。
+1+1=10₂; 1+1+1=11₂. Keep the carry separately. 1011+0110=10001 (11+6=17); a four-bit result alone is 0001, with carry-out one.
 
-原筆記的 `1011 + 0110 = 10001` 為 11+6=17。若硬體只有 4-bit sum，結果是 `0001` 並帶一個 carry-out；不能說完整結果就是 1。
-
-### 1.3 Half adder
-
-半加器處理兩個 bits，沒有 carry-in：
+A half adder adds A and B with no incoming carry.
 
 $$S=A\oplus B,\qquad C=AB$$
 
@@ -131,68 +118,48 @@ $$S=A\oplus B,\qquad C=AB$$
 | 1 | 0 | 0 | 1 |
 | 1 | 1 | 1 | 0 |
 
-高位加法還需要接收低位進位，因此 CH4 會擴充為 full adder。[R2]
+The full adder in CH4 adds the carry from the lower position. Use it to construct multi-bit adders.
 
-### 1.4 Leading zeros：補零的適用範圍
+### 1.3 Leading zeros, sign extension and widths
 
-Unsigned 的 `1011` 與 `00001011` 都代表 11；後者恰好選了 8 bits，**不是「補前導零」一律叫 8-bit representation**。
+Unsigned 1011 and 00001011 are both eleven. The second happens to use eight bits; zero extension does not automatically mean eight bits. But signed four-bit two's complement 1011 means −5; to eight bits it sign-extends to 11111011.
 
-但若 `1011` 是 4-bit two's complement，它代表 −5；擴成 8 bits 應是 `11111011`。型別、寬度與 signedness 都必須寫清楚。
-
-### 1.5 從數字到電路的學習地圖
-
-| 你想表達的工作 | 對應硬體 |
+| Task | Hardware abstraction |
 | --- | --- |
-| 表示數值 | Bit vector 與編碼規則 |
-| 判斷真假 | Logic gates |
-| 加減與比較 | Adder、comparator、ALU |
-| 記住結果 | Register |
-| 按步驟執行任務 | FSM 與 datapath |
+| Represent a value | Bit vector and a type or encoding |
+| Evaluate condition | Gates |
+| Add or compare | Adder, comparator, ALU |
+| Retain result | Register |
+| Coordinate a sequence | FSM and datapath |
 
-### 1.6 Signed integers、二補數與溢位
+For n bits, unsigned range is 0 to 2^n−1. Two's complement range is −2^(n−1) to 2^(n−1)−1; the high bit has negative positional weight. Don't interpret it as a detachable sign flag.
 
-n-bit unsigned 範圍為 0 到 $2^n-1$；two's complement 為 $-2^{n-1}$ 到 $2^{n-1}-1$。二補數最高位的權重是負數，不只是可以刪掉的符號標記。[R4]
+**L03 — Eight-bit 13−22.** 13=00001101; 22=00010110. Complement and increment 22 →11101010. Add to 13 →11110111, which means −9. Both operands and mathematical result fit the width; no signed overflow.
 
-**教科書型例題 L03：8-bit 的 13−22。**
+**L04 — Carry versus signed overflow.** Four-bit 7+3 =0111+0011=1010, no carry-out, but signed 10 cannot fit (max +7). Four-bit 1111+0001=0000 with carry, yet signed −1+1=0 is valid. Equal-sign addition with opposite-sign result signals two's-complement signed overflow; equivalently, the carry into the most significant bit XOR carry out. HDL fixed-width results and C language arithmetic rules are not identical: C signed overflow is undefined.
 
-1. 13=`00001101`；22=`00010110`。
-2. −22：反相加一，得到 `11101010`。
-3. 相加：`00001101 + 11101010 = 11110111`。
-4. `11110111` 的二補數值是 −9，位於 −128 到 127 之間，沒有 signed overflow。
+### 1.4 Binary fractional values and alternate codes
 
-**教科書型例題 L04：carry 不等於 signed overflow。** 4-bit 的 7+3：`0111+0011=1010`，沒有 carry-out，但 10 超過 signed 最大值 7，因此有 signed overflow。相反地，`1111+0001` 有 carry-out，卻可代表 signed −1+1=0，沒有 signed overflow。
+Fractional positions have weights 2^-1, 2^-2, and so on. **L05:** 10.101₂ =2+1/2+1/8=2.625. Decimal 0.1 has no finite exact binary fraction.
 
-對二補數加法，兩個同號輸入得到異號結果就是 overflow；也可用符號位的 carry-in XOR carry-out 判斷。固定寬度硬體的低位結果，不等同所有程式語言都允許 signed overflow。
+| Code | Example / caveat |
+| --- | --- |
+| Pure binary | 59 = 00111011 |
+| Binary-coded decimal (BCD) | 59 = 0101 1001; digit encodings 1010–1111 are invalid |
+| Reflected Gray code | 000,001,011,010,110,111,101,100; adjacent codes differ in one bit |
+| Even parity | Add a bit so total number of ones is even; detects odd numbers of flipped bits, not every even number |
 
-### 1.7 Binary fractions、BCD、Gray code 與 parity
+**L06 — Gray conversion.** For binary 1011, G=B XOR (B>>1)=1110. Restore binary by cumulative XOR from the most significant bit. The Gray sequence for a four-bit count is different from merely reversing the bits. Gray encoding can support certain FIFO pointer crossings, but alone is not a complete synchronization solution.
 
-小數點右邊的權重是 $2^{-1},2^{-2},\ldots$。**教科書型例題 L05：**
-
-$$10.101_2=2+\tfrac12+\tfrac18=2.625_{10}$$
-
-0.1 十進位無法以有限個 binary fractional bits 精確表示；位寬越大，不代表每個十進位小數都變成可精確表示。[R5]
-
-| 編碼 | 用途 | 範例／限制 |
-| --- | --- | --- |
-| Pure binary | 一般運算 | 59=`00111011`（8 bits） |
-| BCD | 每個十進位 digit 各用 4 bits | 59=`0101 1001`；每一組 1010–1111 不是有效十進位 digit |
-| Reflected Gray code | 相鄰碼字只改變一個 bit | 3 bits：000、001、011、010、110、111、101、100 |
-| Even parity | 加一 bit 使總 1 數量為偶數 | 可偵測奇數個 bit flips；不能偵測所有偶數個 flips，也不能單靠它定位錯誤 |
-
-**教科書型例題 L06：binary 1011 轉 Gray code。** 保留 MSB，其餘為相鄰 binary bits 的 XOR：`1, 1⊕0, 0⊕1, 1⊕1`，得到 **1110**。也就是 $G=B\oplus(B\gg1)$。反向從 MSB 累積 XOR 可還原 binary。[R6]
-
-**應用：** BCD 用於十進位顯示；Gray code 可用於編碼器與某些 FIFO pointer crossings，但仍需實體時序與同步設計，不能把任意資料轉 Gray 就視為 CDC 已解決。
+**New exercise:** Two independent eight-bit signed accelerometer counts are added. Mathematical range is −256..254, requiring a nine-bit signed sum. If you concatenate a zero rather than sign-extend each input, negative data is misinterpreted. Keep dimensional units and representation separate: ADC counts are not yet calibrated acceleration.
 
 <a id="ld-2"></a>
 
-## CH2 — Boolean Algebra：布林代數
+## CH2 — Boolean algebra
 
-> [!NOTE]
-> **讀這一節前：** 布林代數只處理 0 與 1。先把每個符號翻回「且、或、非」，再做等式變形。等式兩側必須對所有允許輸入得到相同輸出，才能互換。
+Boolean identities are exact over 0/1. Check them by truth tables whenever a transformation is uncertain.
 
-### 2.1 最常使用的定律
-
-| 定律 | OR 形式 | AND 形式 |
+| Law | OR form | AND form |
 | --- | --- | --- |
 | Identity | A+0=A | A·1=A |
 | Domination | A+1=1 | A·0=0 |
@@ -203,52 +170,29 @@ $$10.101_2=2+\tfrac12+\tfrac18=2.625_{10}$$
 | Distributive | A+BC=(A+B)(A+C) | A(B+C)=AB+AC |
 | Absorption | A+AB=A | A(A+B)=A |
 
-特別注意 $A+BC=(A+B)(A+C)$：這是布林代數，不是一般實數代數的等式。[R7]
-
-### 2.2 De Morgan's laws
+De Morgan's laws:
 
 $$\overline{AB}=\overline A+\overline B,\qquad \overline{A+B}=\overline A\,\overline B$$
 
-對整個括號取反時，AND／OR 互換，每個項也取反。
+Negating a whole product swaps AND for OR and negates each term; the reverse is also true.
 
-**教科書型例題 L07：化簡兩個式子。**
+**L07 — Simplify.** A'B+AB=B(A'+A)=B. (A+B)(A+B')=A+BB'=A. A seemingly complex condition may be just a wire. Synthesis and physical mapping determine actual area and time; number of paper terms is not a resource report.
 
-$$F=A'B+AB=B(A'+A)=B$$
-$$G=(A+B)(A+B')=A+BB'=A$$
+**NAND and NOR are universal.** With NAND, NOT A=NAND(A,A), A AND B=NAND(N,N) with N=NAND(A,B), A OR B=NAND(NAND(A,A),NAND(B,B)). With NOR, NOT A=NOR(A,A); OR uses NOR followed by NOT, and AND uses inverted inputs to NOR.
 
-第一式把原本兩個 AND 加一個 OR 的理想邏輯化成直接使用 B。是否在特定 FPGA 上減少 LUT 或變快，要看 synthesis 與 mapping，不能只數紙上的閘。[R7]
-
-### 2.3 NAND 與 NOR 為什麼是 universal gates？
-
-只用 NAND 就可構造：[R2]
-
-| 需求 | NAND 實現 |
-| --- | --- |
-| NOT A | NAND(A,A) |
-| A AND B | 先 N=NAND(A,B)，再 NAND(N,N) |
-| A OR B | NAND(NAND(A,A), NAND(B,B)) |
-
-**教科書型例題 L08：用 NAND 實現 F=AB+CD。** 令 N1=NAND(A,B)、N2=NAND(C,D)，則 F=NAND(N1,N2)，因為 $(\overline{AB}\cdot\overline{CD})'=AB+CD$。
-
-**應用：** 同一功能可以有不同 gate-level 結構，工程上再比較面積、延遲、功耗與可用元件，而非只找代數最短寫法。
+**L08 — NAND implementation of AB+CD.** N1=NAND(A,B), N2=NAND(C,D), F=NAND(N1,N2). By De Morgan, F=AB+CD. The equivalent NOR implementation can be obtained from a product-of-sums form. Real area, latency and power depend on technology and routing.
 
 <a id="ld-3"></a>
 
-## CH3 — Boolean Expressions：從規格到 SOP、POS 與 K-map
+## CH3 — Specifications, SOP/POS and Karnaugh maps
 
-> [!NOTE]
-> **讀這一節前：** SOP 是把多個 AND 項以 OR 連起來；POS 是把多個 OR 項以 AND 連起來。Karnaugh map（卡諾圖）把相鄰只差一個 bit 的輸入放在鄰格，方便找可合併的項。Dont-care 是規格明確允許不拘的情況，不是忘記考慮的輸入。
+### 3.1 Minterms and maxterms
 
-### 3.1 Minterm 與 maxterm
+A canonical minterm contains each variable once and is true on exactly one input row. A canonical maxterm is an OR of every variable and false on exactly one row. Let A be the MSB; for ABC=101 (index 5), m5=AB'C and M5=A'+B+C'.
 
-Minterm 包含每個變數恰好一次，且只在一列 truth table 為 1；maxterm 是包含全部變數的 OR term，只在一列為 0。令 A 為 MSB，ABC=101 對應十進位索引 5：[R7]
+**L09 — Canonical forms.** Define F=1 for indices 1,2,5,7.
 
-- $m_5=AB'C$，在 101 為 1。
-- $M_5=A'+B+C'$，在 101 為 0。
-
-**教科書型例題 L09：完整的 SOP／POS。** 定義 F 在索引 1、2、5、7 時為 1：
-
-| ABC | 索引 | F |
+| ABC | Index | F |
 | --- | --- | --- |
 | 000 | 0 | 0 |
 | 001 | 1 | 1 |
@@ -260,119 +204,105 @@ Minterm 包含每個變數恰好一次，且只在一列 truth table 為 1；max
 | 111 | 7 | 1 |
 
 $$F=\Sigma m(1,2,5,7)=A'B'C+A'BC'+AB'C+ABC$$
+
 $$F=\Pi M(0,3,4,6)=(A+B+C)(A+B'+C')(A'+B+C)(A'+B'+C)$$
 
-SOP（sum of products）是 AND 項再 OR；POS（product of sums）是 OR 項再 AND。只有每一項含全部變數的才叫 canonical form。
+SOP is an OR of products; POS is an AND of sums. Only terms with every variable are canonical. To verify a canonical expression, test every input row rather than sample one.
 
-### 3.2 Karnaugh map 的規則
+### 3.2 Karnaugh map rules
 
-K-map 用 Gray 順序排列相鄰格，例如 00、01、11、10，讓相鄰格只差一個變數。[R8]
+Place rows and columns in Gray order 00,01,11,10. Adjacent cells differ by one variable. For SOP, group 1 cells in power-of-two rectangles. Edges wrap; corners can be adjacent via wraparound. Diagonal cells alone are not adjacent. Group terms may overlap, but must never include a specified zero. Eliminate changing variables, retain fixed variables (complement if fixed zero). Cover all required ones; compare candidate covers when several exist. POS may be obtained by grouping zeros.
 
-1. SOP 圈 1；每個群組是 1、2、4、8…格的矩形。
-2. 上下／左右邊界可相接；對角線不算相鄰。
-3. 圈內會變動的變數消去；固定為 1 保留原變數，固定為 0 保留反相。
-4. 可重疊，但不能把指定為 0 的格子圈進 SOP 群組。
-5. 要覆蓋所有必要的 1；圈最大群組通常有利，但最小覆蓋可能需要比較不同組合。
+**L10 — Four-variable minimization.** F(A,B,C,D)=Σm(0,2,5,7,8,10,13,15).
 
-**教科書型例題 L10：四變數化簡。**
-
-$$F(A,B,C,D)=\Sigma m(0,2,5,7,8,10,13,15)$$
-
-| AB \ CD | 00 | 01 | 11 | 10 |
+| AB / CD | 00 | 01 | 11 | 10 |
 | --- | --- | --- | --- | --- |
 | 00 | 1 | 0 | 0 | 1 |
 | 01 | 0 | 1 | 1 | 0 |
 | 11 | 0 | 1 | 1 | 0 |
 | 10 | 1 | 0 | 0 | 1 |
 
-- 四個角（0、2、8、10）：B=0、D=0 固定，A/C 變動，所以得到 B'D'。
-- 中間四格（5、7、13、15）：B=1、D=1 固定，得到 BD。
-- 最後 **F=B'D'+BD = B XNOR D**；A、C 不影響結果。
+Four corners fix B=0,D=0: B'D'. Center four fix B=1,D=1: BD. Thus F=B'D'+BD = B XNOR D. A and C do not matter. The model later checks all 16 combinations. Remember that K-map simplicity is defined by this Boolean representation, not physical FPGA timing.
 
-### 3.3 Don't-care 不是 unknown
+### 3.3 Don't-care is not an unknown
 
-Don't-care 表示規格允許某些輸入下輸出任意選 0 或 1，讓實作更簡單；不必使用所有 don't-care 格子。HDL 模擬中的 `X` 則表示未知等四態語義，不能直接當成可靠的實體輸出。[R9]
+A don't-care specifies that either logical output is permitted for certain inputs. An HDL X can describe unknown four-state logic; it is not the same as a stable physical output or a permission to ignore a real invalid input.
 
-**教科書型例題 L11：BCD 大於等於 5。** 輸入 ABCD 為一個有效 BCD digit，輸出 G=1 當數字 5–9：
+**L11 — BCD at least 5.** Valid digits 0–9 only. G=Σm(5,6,7,8,9), d=Σm(10,11,12,13,14,15). A minimized expression is G=A+B(C+D). Check 0–9 only against the specified threshold. If illegal digits can occur, define a separate validity flag or safe behavior instead of assuming their outputs.
 
-$$G=\Sigma m(5,6,7,8,9),\qquad d=\Sigma m(10,11,12,13,14,15)$$
+### 3.4 Glitches and hazards
 
-可以化為 **G=A+B(C+D)**。對 0–9 逐一驗算都正確；對 10–15 不提供任何「錯誤輸入必定被關閉」的保證。若外部可能輸入非法值，就要另定義 error handling，而不是任意列成 don't-care。
-
-### 3.4 Hazard：布林等價不代表瞬間波形相同
-
-**教科書型例題 L12：static-1 hazard。** F=AB+A'C。令 B=C=1，只有 A 由 1 變 0；兩端穩定值皆為 1，但若 AB 已掉為 0、A'C 還沒升為 1，中間可能短暫變 0。
-
-增加 consensus term：
+**L12 — Static-1 hazard.** F=AB+A'C, B=C=1, only A changes 1→0. Both settled outputs are 1, but mismatched path delays can briefly make both product terms zero. Add consensus term BC:
 
 $$F_{safe}=AB+A'C+BC$$
 
-在上述切換時 BC 持續為 1。這針對 **two-level SOP、單一輸入切換** 的 static-1 hazard；不保證消除多輸入同时變化或多層邏輯的所有 hazards。Synthesis 也可能把代數冗餘項移除，需依用途處理。[R10]
+BC stays one through this single input change. The consensus theorem shows no steady-state change. This does not eliminate all hazards for multiple simultaneous input changes or arbitrary logic networks, and optimization can remove redundant terms. Do not use a general combinational result as a clock; register data with appropriate timing or use dedicated platform clocking resources.
 
-**應用：** 不要把可能 glitch 的一般組合輸出直接當 clock；同步資料路徑通常在滿足時序的 edge 擷取穩定結果。
+```mermaid
+flowchart LR
+    A["A"] --> P["A AND B"]
+    A --> N["NOT A"]
+    N --> Q["NOT A AND C"]
+    P --> O["OR output"]
+    Q --> O
+    B["B"] --> P
+    C["C"] --> Q
+    B --> CONS["Optional consensus: B AND C"]
+    C --> CONS
+    CONS --> O
+```
 
 <a id="ld-4"></a>
 
-## CH4 — Combinational Logic：組合邏輯設計
+## CH4 — Combinational circuit design
 
-> [!NOTE]
-> **讀這一節前：** 把基本邏輯閘組成可重用的積木：MUX 選資料、decoder 把編號轉為選擇線、adder 加數字。先畫輸入輸出的位寬；兩個 4-bit 無號數相加，完整結果可能需要 5 bits。
+Start with width, signedness, valid inputs and output contract. Derive behavior, simplify, select components, then verify function and timing independently.
 
-### 4.1 通用設計流程
+### 4.1 Multiplexers and demultiplexers
 
-先定義輸入、輸出、合法組合、位寬及 signedness，再建立 truth table／運算規則；化簡後畫出資料選擇與運算結構，最後同時檢查**功能**與**延遲**。[R11]
-
-### 4.2 Multiplexer 與 demultiplexer
-
-2:1 MUX 選擇兩個資料來源之一：
+A 2:1 MUX selects one of two data values:
 
 $$Y=S'D_0+SD_1$$
 
-| S | Y |
-| --- | --- |
-| 0 | D0 |
-| 1 | D1 |
+S=0 selects D0, S=1 selects D1. A DEMUX steers an input to a selected output, with non-selected output behavior specified.
 
-MUX 的 select 是選擇訊號，D0/D1 是資料，兩者角色不同。DEMUX 則依 select 把同一輸入送到選定的輸出路徑。
+```mermaid
+flowchart LR
+    D0["D0"] --> M["2-to-1 MUX"]
+    D1["D1"] --> M
+    SEL["Select S"] -.-> M
+    M --> Y["Y"]
+```
 
-**教科書型例題 L13：用 MUX 實作 XOR。** 對 F=A XOR B，把 A 當 select。當 A=0，F=B；當 A=1，F=B'，因此 D0=B、D1=B'。
+**L13 — XOR from MUX.** Use A as select; when A=0, output B, when A=1, output B'. Connect D0=B,D1=B'. This is the special case of Shannon expansion F=A'F(A=0)+AF(A=1). A CPU can select an immediate or a register as an ALU input rather than duplicate an ALU.
 
-這是 Shannon expansion 的特例：$F=A'F|_{A=0}+AF|_{A=1}$。**應用：** CPU 的 ALU input 可由 MUX 選 register 或 immediate；不需為每條指令建立完全獨立的 ALU。[R11]
+### 4.2 Decoders and priority encoders
 
-### 4.3 Decoder、encoder 與 priority encoder
-
-| 元件 | 輸入／輸出 | 典型用途 |
+| Block | Behavior | Application |
 | --- | --- | --- |
-| Decoder | n-bit code → 最多 $2^n$ 選擇線 | Register select、memory chip select |
-| Encoder | 有效選擇線 → binary code | 編碼 one-hot 請求 |
-| Priority encoder | 多條同時有效時先挑優先者 | 中斷／資源請求仲裁 |
+| Decoder | n-bit code selects one of up to 2^n outputs | Address/register select |
+| Encoder | Convert selected line to code | One-hot request |
+| Priority encoder | Select highest-priority asserted request | Arbitration |
 
-**教科書型例題 L14：有 enable 的 2-to-4 decoder。**
+**L14 — Enabled 2-to-4 decoder.** Y0=EA1'A0', Y1=EA1'A0, Y2=EA1A0', Y3=EA1A0. E=0 clears all outputs; E=1 and A1A0=10 produces Y3Y2Y1Y0=0100. This is active-high logic; some real chips use active-low selection.
 
-$$Y_0=EA_1'A_0',\quad Y_1=EA_1'A_0,\quad Y_2=EA_1A_0',\quad Y_3=EA_1A_0$$
-
-E=0 時全為 0；E=1、A1A0=10 時，Y3Y2Y1Y0=`0100`。本題為 active-high outputs；某些實體 decoder 是 active-low，使用前要看 datasheet。
-
-四輸入 priority encoder 若 D3 最高優先，規則可寫成下表。`–` 在此表示不影響結果，不是實體浮接。[R11]
+For a four-input priority encoder, D3 has highest priority.
 
 | D3D2D1D0 | Valid | Code |
 | --- | --- | --- |
-| 1––– | 1 | 11 |
-| 01–– | 1 | 10 |
-| 001– | 1 | 01 |
+| 1--- | 1 | 11 |
+| 01-- | 1 | 10 |
+| 001- | 1 | 01 |
 | 0001 | 1 | 00 |
-| 0000 | 0 | 00（本題預設） |
+| 0000 | 0 | 00 (specified default) |
 
-沒有 Valid 就無法分清「D0 被選到」與「完全沒有請求」。
+Without valid, code zero would be ambiguous. A dash here means that lower-priority inputs do not affect this result, not unconnected hardware pins.
 
-### 4.4 Full adder、ripple carry 與加減共用
+### 4.3 Full adder, ripple carry, addition/subtraction
 
-Full adder 接收 A、B、Cin：[R2]
+$$S=A\oplus B\oplus C_{in},\quad C_{out}=AB+AC_{in}+BC_{in}=AB+(A\oplus B)C_{in}$$
 
-$$S=A\oplus B\oplus C_{in}$$
-$$C_{out}=AB+AC_{in}+BC_{in}=AB+(A\oplus B)C_{in}$$
-
-| ABCin | Cout | S |
+| A B Cin | Cout | S |
 | --- | --- | --- |
 | 000 | 0 | 0 |
 | 001 | 0 | 1 |
@@ -383,201 +313,203 @@ $$C_{out}=AB+AC_{in}+BC_{in}=AB+(A\oplus B)C_{in}$$
 | 110 | 1 | 0 |
 | 111 | 1 | 1 |
 
-**教科書型例題 L15：4-bit ripple-carry 加法。** A=0111、B=0011、C0=0，從 bit 0 開始：
+**L15 — Four-bit ripple addition.** A=0111,B=0011,C0=0. Trace from low to high bit.
 
-| Bit | Ai | Bi | Carry-in | Sum | Carry-out |
+| Bit | Ai | Bi | Incoming carry | Sum | Outgoing carry |
 | --- | --- | --- | --- | --- | --- |
 | 0 | 1 | 1 | 0 | 0 | 1 |
 | 1 | 1 | 1 | 1 | 1 | 1 |
 | 2 | 1 | 0 | 1 | 0 | 1 |
 | 3 | 0 | 0 | 1 | 1 | 0 |
 
-Sum=1010，signed overflow=C3 XOR C4=1，與 L04 一致。
+Sum=1010; signed overflow=C3 XOR C4=1. The full unsigned result is 10.
 
-要用同一個 n-bit adder 做加減，令控制 M=0 加法、M=1 減法：
+```mermaid
+flowchart LR
+    C0["Cin"] --> F0["Full adder 0"]
+    F0 -->|Carry 1| F1["Full adder 1"]
+    F1 -->|Carry 2| F2["Full adder 2"]
+    F2 -->|Carry 3| F3["Full adder 3"]
+    F3 --> C4["Cout"]
+    F0 --> S0["S0"]
+    F1 --> S1["S1"]
+    F2 --> S2["S2"]
+    F3 --> S3["S3"]
+```
 
-$$Y=A+(B\oplus\{n\{M\}\})+M\pmod{2^n}$$
+To share one adder for addition and subtraction, let M=0 for add and M=1 for subtract. XOR each bit of B with M, and use M as the initial carry. Compute low n bits of A+(B XOR repeated M)+M. This implements A+B or A+B'+1. Define carry and borrow flags separately; conventions differ.
 
-也就是每一位 B 都與 M XOR，且 C0=M。減法時得到 A+B'+1。減法的 carry／borrow flag 定義可能隨介面不同，不能直接把兩者名稱互換。
+### 4.4 Carry lookahead
 
-### 4.5 Carry-lookahead：以面積換時間
+Define Pi=Ai XOR Bi and Gi=AiBi. Then Ci+1=Gi+PiCi. Expanding one level gives C2=G1+P1G0+P1P0C0. This allows carries to be derived from earlier inputs rather than strictly waiting for each lower full adder.
 
-Ripple-carry 的高位等待低位 carry。定義 $P_i=A_i\oplus B_i$、$G_i=A_iB_i$：[R12]
+**L16 — Carry and delay.** G1=0,P1=1,G0=1,P0=0,C0=0 produces C2=1. A simplified ripple critical path with three 60 ps carry stages and an 80 ps sum stage has 260 ps delay. Check other paths and actual mapped delay; arbitrary large fan-in is not free.
 
-$$C_{i+1}=G_i+P_iC_i$$
-$$C_2=G_1+P_1G_0+P_1P_0C_0$$
+### 4.5 Comparators and ALU
 
-**教科書型例題 L16：carry 與延遲。** 當 G1=0、P1=1、G0=1、P0=0、C0=0，C2=1；高位不需要等一串逐級 carry 才從代數上知道答案。假設某 ripple critical path 經過 3 個 carry stages（各 60 ps），最後 sum logic 80 ps，該路徑延遲為 **260 ps**。這是簡化指定路徑，其他 input-to-output paths 仍須檢查。
-
-大型 lookahead 需要考慮 fan-in、佈線及分組，不是把任意長的式子塞進一個「零成本大閘」。
-
-### 4.6 Comparator 與 ALU
-
-兩個 2-bit **unsigned** 數 A1A0、B1B0：
+Unsigned two-bit comparison:
 
 $$EQ=(A_1\operatorname{XNOR}B_1)(A_0\operatorname{XNOR}B_0)$$
 $$GT=A_1B_1'+(A_1\operatorname{XNOR}B_1)A_0B_0'$$
 
-先比高位，相等再比低位。Signed comparison 不能直接照此解讀，例如 4-bit `1111` 在 unsigned 是 15、signed 是 −1。
+Compare the high bit first; if equal, compare low bit. Signed comparison must interpret signedness. For example, 1111 is unsigned 15 and signed −1 at four bits.
 
-**教科書型例題 L17：4-bit ALU 規格。** 假設 A=0101、B=0011：
+**L17 — Four-bit ALU.** A=0101 and B=0011.
 
-| Op | 運算 | Y |
+| Op | Operation | Low four-bit result |
 | --- | --- | --- |
-| 00 | A+B，低四位 | 1000 |
-| 01 | A−B，低四位 | 0010 |
+| 00 | A+B | 1000 |
+| 01 | A−B | 0010 |
 | 10 | A AND B | 0001 |
 | 11 | A OR B | 0111 |
 
-先讓各組合運算產生候選結果，再用 MUX 選 Y。Zero flag 可定義為 Y 全為 0；overflow flag 只對事先定義的有號加減運算有意義。邏輯 AND 不應沿用上一筆加法殘留的 flag。
+Compute candidate results and select by MUX. Define a zero flag as result all zero; signed overflow is meaningful only for signed arithmetic operations under the contract. Do not accidentally retain a flag from a previous operation when computing AND.
 
-**實際應用：** ALU 對應 CPU 運算；比較器用於門檻判斷；priority encoder 用於中斷；decoder 用於暫存器與裝置選擇。
+**New design exercise:** A wearable sensor's eight-bit magnitude is classified as low (0–63), medium (64–127), high (128–255). Compare against 64 and 128. Rather than arbitrary gates, specify boundaries and verify 0,63,64,127,128,255; include every value in a software reference. If the signal is actually signed or calibrated, those same boundaries need different interpretation.
 
 <a id="ld-5"></a>
 
-## CH5 — Sequential Logic：循序邏輯與時序
+## CH5 — Sequential logic and timing
 
-> [!NOTE]
-> **讀這一節前：** Clock edge（時脈邊緣）是由低到高或由高到低的轉換。Setup time 是取樣前資料需穩定多久，hold time 是取樣後還需保持多久；兩者是硬體時間要求，並非程式延遲指令。
+### 5.1 SR latch and D latch
 
-### 5.1 SR latch 與 D latch
+Latch is level-sensitive. For a cross-coupled NOR active-high SR latch:
 
-Latch 是 level-sensitive。以下限定由交叉耦合 NOR 建立、active-high 的 SR latch：[R13]
-
-| S | R | Q 的行為 |
+| S | R | Q |
 | --- | --- | --- |
-| 0 | 0 | 保持原值 |
-| 0 | 1 | Reset 為 0 |
-| 1 | 0 | Set 為 1 |
-| 1 | 1 | 不允許的正常操作組合；NOR 兩輸出皆為 0，不再互補 |
+| 0 | 0 | Retain |
+| 0 | 1 | Reset to 0 |
+| 1 | 0 | Set to 1 |
+| 1 | 1 | Forbidden normal input; both NOR outputs zero and not complementary |
 
-同時解除不允許組合，最終狀態可能取決於延遲，不宜當成確定的設計功能。NAND 實現通常是 active-low inputs，其表格不同。
+Releasing both inputs from the forbidden combination can yield delay-dependent state. NAND-based SR latch uses active-low controls and a different table. A D latch uses D and gate enable: transparent when enabled, holds when disabled. It is not edge-triggered.
 
-D latch 用單一 D 與 enable G 避開正常使用下的 SR 衝突：G=1 時 transparent，Q 跟隨 D（有延遲）；G=0 時保持資料。這不等於每次 G=1 只讀一次。
+### 5.2 Flip-flops
 
-### 5.2 Edge-triggered flip-flop
+An edge-triggered D flip-flop samples D at the specified edge and retains the sampled state between edges if timing is valid.
 
-D flip-flop 在指定 edge 擷取 D，其餘時間保持狀態。以下假設 rising-edge：[R14]
+**L18 — Latch versus flip-flop.** G/clock goes high at 10 ns and low at 20 ns. D starts zero and changes to one at 15 ns. Ignore propagation delay and assume valid setup/hold.
 
-**教科書型例題 L18：latch 與 flip-flop 的差別。** G/clock 在 10 ns 由低變高，20 ns 變低；D 在 10 ns 前為 0、15 ns 變 1，忽略傳播延遲且 edge 附近無時序違規。
-
-| 裝置 | 10 ns 後 | 15 ns 後 | 20 ns 後 |
+| Component | After 10 ns | After 15 ns | After 20 ns |
 | --- | --- | --- | --- |
-| G=1 transparent 的 D latch | Q=0 | Q=1 | 保持 1 |
-| Rising-edge D flip-flop | 擷取 0 | 仍是 0 | 仍是 0（這是 falling edge） |
+| High-transparent D latch | 0 | 1 | Retains 1 |
+| Rising-edge D FF | Samples 0 | 0 | 0 |
 
-### 5.3 D、T、JK 的 characteristic equation
+```mermaid
+flowchart LR
+    D["D input"] --> L["Latch: transparent while gate enabled"]
+    D --> F["Flip-flop: sample only at specified edge"]
+    G["Gate / clock"] -.-> L
+    G -.-> F
+    L --> QL["Q latch"]
+    F --> QF["Q flip-flop"]
+```
 
-下式描述有效 edge 的下一個狀態，不表示輸出在整個 cycle 隨公式透明變化：
+### 5.3 Characteristic and excitation tables
 
-| 類型 | 下一狀態 | 意義 |
+The characteristic equation gives next state at an effective sampling edge, not instantaneous transparent behavior.
+
+| Type | Next state | Interpretation |
 | --- | --- | --- |
-| D | $Q^+=D$ | 載入 D |
-| T | $Q^+=T\oplus Q$ | T=1 toggle；T=0 hold |
-| JK | $Q^+=JQ'+K'Q$ | 00 hold、01 reset、10 set、11 toggle |
-
-設計時常需要反向問「要讓 Q 變成 Q+，輸入應為何」，這是 excitation table：[R3]
+| D | Q+=D | Load |
+| T | Q+=T XOR Q | Toggle when T=1 |
+| JK | Q+=JQ'+K'Q | 00 hold; 01 reset; 10 set; 11 toggle |
 
 | Q | Q+ | D | T | J | K |
 | --- | --- | --- | --- | --- | --- |
-| 0 | 0 | 0 | 0 | 0 | – |
-| 0 | 1 | 1 | 1 | 1 | – |
-| 1 | 0 | 0 | 1 | – | 1 |
-| 1 | 1 | 1 | 0 | – | 0 |
+| 0 | 0 | 0 | 0 | 0 | — |
+| 0 | 1 | 1 | 1 | 1 | — |
+| 1 | 0 | 0 | 1 | — | 1 |
+| 1 | 1 | 1 | 0 | — | 0 |
 
-這裡的 `–` 是該狀態轉移下輸入可任選的 don't-care。
+An excitation table works backward from a desired state transition. A dash is a don't-care under that transition.
 
-### 5.4 Setup、hold、propagation 與 contamination
+### 5.4 Setup, hold, propagation and contamination
 
-| 名詞 | 你要檢查的事 |
+| Quantity | Meaning |
 | --- | --- |
-| Setup time | 擷取 edge 之前 D 要穩定多久 |
-| Hold time | 擷取 edge 之後 D 還要穩定多久 |
-| Clock-to-Q max | edge 後最晚多久 Q 才確定穩定 |
-| Clock-to-Q min | edge 後最早多久 Q 就可能改變 |
-| Logic propagation delay | 輸入變後最晚多久輸出穩定 |
-| Logic contamination delay | 輸入變後最早多久輸出可能改變 |
+| Setup | Data must be stable this long before sampling |
+| Hold | Data must remain stable this long after sampling |
+| Maximum clock-to-Q | Latest stable Q after edge |
+| Minimum clock-to-Q | Earliest Q may change after edge |
+| Propagation delay | Latest stable output after input change |
+| Contamination delay | Earliest output may begin changing |
 
-忽略 skew／jitter 的單時脈、相鄰 edge 模型：[R14]
+```mermaid
+flowchart LR
+    CLK["Clock"] -.-> F1["Launch FF"]
+    CLK -.-> F2["Capture FF"]
+    F1 --> COMB["Minimum and maximum logic delay"]
+    COMB --> F2
+```
+
+Simplified single-clock, adjacent-edge constraints ignoring skew and uncertainty:
 
 $$T_{clk}\ge t_{cq,max}+t_{logic,max}+t_{setup}$$
 $$t_{cq,min}+t_{logic,min}\ge t_{hold}$$
 
-**教科書型例題 L19：setup 過了，hold 仍可能失敗。** max clk-to-Q=0.8 ns、max logic=5.5 ns、setup=0.7 ns，最小週期 **7 ns**，理想上限約 **142.86 MHz**。但若 min clk-to-Q=0.1 ns、min logic=0.1 ns、hold=0.3 ns，則 0.2<0.3，hold 違規 **0.1 ns**。
+**L19 — Setup can pass while hold fails.** Max clock-to-Q 0.8 ns, logic max 5.5 ns, setup 0.7 ns. Minimum period 7 ns, ideal frequency upper bound 142.86 MHz. Min clock-to-Q 0.1 ns, logic min 0.1 ns, hold 0.3 ns gives hold slack −0.1 ns. Slowing the clock may improve next-edge setup margin but does not repair this same-edge minimum-delay failure.
 
-降低頻率可增加下一個 edge 之前的 setup 餘裕，卻不會修復同一個 edge 後的這個 hold 問題；需要適當調整最短路徑或 clock tree。實作工具還會納入時脈不確定性與不同 corners。
+**New slack exercise:** period 10 ns, clock-to-Q max 0.6 ns, logic max 7.4 ns, setup 0.5 ns, simplified extra uncertainty 0.3 ns. Required 8.8 ns; modeled setup slack 1.2 ns. Minimum path 0.15+0.12=0.27 ns, hold 0.20 ns, margin 0.07 ns before uncertainty/skew. Actual STA considers clock arrival, uncertainties, constraints, corners and multiple paths. Do not substitute hand estimates for timing reports.
 
-### 5.5 Reset 與 enable
+### 5.5 Reset and enable
 
-- Synchronous reset：在有效 clock edge 才執行 reset。
-- Asynchronous reset：assert 時不需等 clock edge；release 要考慮 recovery/removal 與同步。
-- Enable：決定該 edge 是否載入新值；不等於把 clock 隨便 AND 一條控制線。
-
-Reset／enable 優先序必須明訂。本篇 HDL 例子採 reset 優先。不能把「模擬一開始剛好是 0」當成實際上電保證。[R15]
+Synchronous reset is sampled at a valid clock edge. Asynchronous reset assertion need not wait for an edge, but release must respect recovery/removal and be coordinated in the relevant clock domain. Enable controls whether a register loads on an edge, not whether a random logic gate chops the clock. Define control precedence. This workbook's RTL examples give reset priority, unless noted. Simulation initialization is not proof of power-up state.
 
 <a id="ld-6"></a>
 
-## CH6 — Registers and Counters：暫存器與計數器
+## CH6 — Registers, counters and timing generation
 
-> [!NOTE]
-> **讀這一節前：** 暫存器是一組保存多個 bits 的儲存元件；計數器是每次事件依規則更新的狀態。Modulo-N（模 N）表示 N 個狀態後循環，例如 0、1、2、0 是模 3，而不是數到 3 才停。
+### 6.1 Registers and shifts
 
-### 6.1 Register 與 shift register
+A register groups storage bits with shared control. Shift registers move values between positions at each effective edge.
 
-n-bit register 可視為共同控制的 n 個儲存位元。Shift register 在每個有效 edge 把資料移到相鄰位置。[R16]
-
-| 類型 | 資料方向 | 用途 |
+| Type | Meaning | Example |
 | --- | --- | --- |
-| SISO | Serial in → serial out | 延遲線 |
-| SIPO | Serial in → parallel out | 收完多個 bits 再平行使用 |
-| PISO | Parallel in → serial out | 把一筆資料逐 bit 傳出 |
-| PIPO | Parallel in → parallel out | 一般 register |
+| SISO | Serial in, serial out | Shift delay |
+| SIPO | Serial in, parallel out | Assemble received bits |
+| PISO | Parallel in, serial out | Serialize data |
+| PIPO | Parallel in, parallel out | Ordinary register |
 
-**教科書型例題 L20：追蹤四位元移位。** 定義更新為 `Q_next={Q[2:0], serial_in}`，初始 0000，輸入依序 1、0、1、1：
+**L20 — Four-bit shift trace.** Q_next={Q[2:0], serial_in}, initial 0000, serial inputs 1,0,1,1.
 
-| 第幾個 edge | 輸入 | Q 更新後 |
+| Edge | Input | Q after edge |
 | --- | --- | --- |
 | 1 | 1 | 0001 |
 | 2 | 0 | 0010 |
 | 3 | 1 | 0101 |
 | 4 | 1 | 1011 |
 
-寫出位元連接比只寫「向左／向右」清楚，因為不同圖表的畫法可能相反。**應用：** SPI 類序列傳輸、LED 資料串列化；完整介面仍需遵守裝置的 edge 與 framing 規則。
+Explicit connection is clearer than left/right terminology. SPI also needs edge polarity, phase, framing and selection rules.
 
-### 6.2 Ripple counter 與 synchronous counter
+### 6.2 Ripple and synchronous counters
 
-Ripple counter 讓前一級輸出觸發下一級 clock，變化逐級傳遞；synchronous counter 讓所有位元由同一 clock 驅動。[R17][R18]
+A ripple counter uses one output as the clock for another stage; change propagates stage by stage. A synchronous counter clocks all bits together, with toggle conditions derived from old state. Physical clock-to-Q and clock skew still differ, so decoded multi-bit transitions can glitch.
 
-「同步」不代表實體所有 Q 在完全相同的皮秒改變；仍有 clk-to-Q 差異與 skew。多位元計數值的組合解碼仍可能短暫 glitch，需合適地使用。
+For a four-bit synchronous binary up counter, T0=1,T1=Q0,T2=Q1Q0,T3=Q2Q1Q0. AND each condition with E for count enable. In JK form J=K=T implements the toggle behavior.
 
-對同步 binary up counter，每個高位在**所有較低位均為 1**時 toggle：
+### 6.3 Public-textbook example: enabled modulo-four counter
 
-$$T_0=1,\quad T_1=Q_0,\quad T_2=Q_1Q_0,\quad T_3=Q_2Q_1Q_0$$
-
-加上 count enable E 時，將每個 T 條件再 AND E。將 T 設定接到 JK 的 J=K 可得到同樣 toggle 行為。
-
-### 6.3 公開教科書原例：有 enable 的 mod-4 counter
-
-Robert G. Plantz 的公開教材 Chapter 5，**Example 5-a**，要求計數 0→1→2→3→0，Enable=0 時保持。原書以 JK excitation 設計；以下用 D flip-flop **另行推導等價實現**，不是原書逐字解答。[R3]
+[Robert G. Plantz, Chapter 5, Example 5-a](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch5.html) uses an enabled counter cycling 0–3 and holding when disabled. The following is an independently derived D-flip-flop alternative to the original JK approach.
 
 $$D_0=Q_0\oplus E,\qquad D_1=Q_1\oplus(EQ_0)$$
 
-| Q1Q0 | E=0 的下一狀態 | E=1 的下一狀態 |
+| Q1Q0 | E=0 next | E=1 next |
 | --- | --- | --- |
 | 00 | 00 | 01 |
 | 01 | 01 | 10 |
 | 10 | 10 | 11 |
 | 11 | 11 | 00 |
 
-例如 Q=01、E=1，D0=0、D1=1，下一狀態為 10。這個短例說明：相同狀態表可由不同 flip-flop 類型實現。
+At 01,E=1, D0=0 and D1=1. Same state behavior, different flip-flop implementation.
 
-### 6.4 Mod-N 與非法狀態
+### 6.4 Modulo-N and unused states
 
-至少需要 $\lceil\log_2N\rceil$ bits 表示 N 個狀態。若 N 不是 2 的次方，就有未使用編碼；必須決定如何恢復。
+To represent N states need at least ceil(log2 N) binary state bits. For N not a power of two unused codes exist; define their behavior. N=1 is a constant state conceptually; an HDL implementation cannot declare a zero-width vector without special handling.
 
-**教科書型例題 L21：mod-6 counter。** 需要 3 bits，規定同步 reset 到 000；enable=1 時依下表更新，enable=0 時保持：[R18]
+**L21 — Modulo-six count.** Three bits. Synchronous reset to 000, enable=0 holds, enable=1 transitions:
 
-| 目前 Q | 下一 Q（enable=1） |
+| Q | Next |
 | --- | --- |
 | 000 | 001 |
 | 001 | 010 |
@@ -585,69 +517,73 @@ $$D_0=Q_0\oplus E,\qquad D_1=Q_1\oplus(EQ_0)$$
 | 011 | 100 |
 | 100 | 101 |
 | 101 | 000 |
-| 110（非法） | 000 |
-| 111（非法） | 000 |
+| 110 (illegal) | 000 |
+| 111 (illegal) | 000 |
 
-可寫成 `Q >= 5 ? 0 : Q+1`。當 enable=0 時，非法狀態會保持，直到 reset 或 enable=1；若規格要求立即自我恢復，就必須改優先序。BCD counter 同理計數 0–9，另定 10–15 的行為。
+Possible logic: Q>=5 ? 0 : Q+1. With enable disabled, illegal Q holds until reset or enable becomes active. If recovery must be immediate, change precedence. BCD counter similarly defines illegal 10–15 states.
 
-### 6.5 除頻、tick 與 PWM
+### 6.5 Dividing time: tick and PWM
 
-**教科書型例題 L22：50 MHz 產生 1 kHz tick。** 每 50,000 個 cycles 產生一個高一 cycle 的 tick，counter 跑 0–49,999，需 **16 bits**。在單一 clock domain 使用 tick 當 enable，通常比自行造一個慢 clock 容易管理。
+**L22 — 50 MHz source, 1 kHz tick.** 50,000 source clock periods per tick. Count 0–49,999; 16 bits. A tick pulse one source cycle long may drive clock enables without creating a new clock domain. If output toggles per tick, a full square wave takes two ticks and its frequency is 500 Hz.
 
-如果每 50,000 cycles 才把輸出 toggle 一次，一個完整週期需要兩次 toggle，得到的是 **500 Hz 方波**，不是 1 kHz。
+For PWM, compare counter 0..N−1 with K. Output high for counter<K. K needs to represent 0 through N. Duty K/N. N=100,K=30 gives 30% duty; 0 and N yield constant low and high respectively. LED brightness perception may not be linear.
 
-PWM 可用 counter 與比較器實現：counter=0…N−1，輸出 `counter < K`，K 必須能表示 0 到 N。Duty cycle=K/N；K=0 為 0%，K=N 為 100%。例如 N=100、K=30，duty=30%。實際 LED 亮度感受不必與 duty 線性對應。
+```mermaid
+flowchart LR
+    CLK["Source clock"] --> CTR["Modulo-N counter"]
+    CTR --> CMP["counter < K"]
+    K["Duty setpoint K"] --> CMP
+    CMP --> PWM["PWM output"]
+    CTR --> TICK["Tick on rollover"]
+```
 
-### 6.6 Ring 與 Johnson counter
+**New example:** A 48 MHz clock and 2 kHz PWM period require N=24,000 counts (15 counter bits). For 37.5% duty, K=9,000. If prescaling is used, compute actual counter rate first. Changing duty mid-period may create a shortened/extended pulse; a double-buffered duty register updated at period boundary has explicit behavior.
 
-| 類型 | 四位元合法序列示例 | 注意 |
+### 6.6 Ring and Johnson counters
+
+| Type | Legal four-bit sequence | Caveat |
 | --- | --- | --- |
-| One-hot ring | 0001→0010→0100→1000→0001 | 要初始化成合法 one-hot；0000 會卡住 |
-| Johnson | 0000→0001→0011→0111→1111→1110→1100→1000→0000 | 本例接法為 `{Q[2:0], ~Q[3]}`；其餘狀態不一定自動進入此循環 |
+| One-hot ring | 0001→0010→0100→1000→0001 | All-zero is stuck without reset/recovery |
+| Johnson | 0000→0001→0011→0111→1111→1110→1100→1000→0000 | Connection {Q[2:0], ~Q[3]}; other states may be in different cycles |
 
-這些編碼可簡化部分解碼，但通常比二進位計數使用更多儲存位元。不能只以「狀態數多」判定哪一個設計更好。[R16]
+These encodings trade register bits for potentially simpler decoding. Compare mapped resource, reset strategy and fault handling, not merely count of possible states.
 
 <a id="ld-7"></a>
 
-## CH7 — Finite State Machine：有限狀態機
+## CH7 — Finite-state machines
 
-> [!NOTE]
-> **讀這一節前：** FSM 的 state 是被記住的情況；transition 是輸入條件引發的狀態變化。Moore 輸出由狀態決定，Mealy 輸出由狀態及目前輸入決定。先用文字命名狀態，再為狀態編碼。
+### 7.1 Define state, transition and outputs
 
-### 7.1 FSM 的四個要素
+A finite-state machine (FSM) consists of a finite state set, inputs, next-state rule and output rule. A synchronous implementation includes a state register and combinational next-state/output logic.
 
-FSM 包含有限的狀態集合、輸入、下一狀態規則與輸出規則。同步 FSM 由狀態暫存器、next-state logic 與 output logic 組成。[R19]
-
-| 類型 | 輸出關係 | 設計影響 |
+| Model | Output depends on | Consequence |
 | --- | --- | --- |
-| Moore | $Y=h(Q)$ | 輸出由目前狀態決定 |
-| Mealy | $Y=h(Q,X)$ | 可回應目前輸入；組合輸出需注意輸入變化與 glitch |
+| Moore | Present state | State decoding may still glitch |
+| Mealy | Present state and present input | Can respond combinationally to input change; check timing |
 
-Moore 不保證組合解碼永遠無 glitch；多個 state bits 切換也可能造成暫態。是否 register output，是另一個設計選擇。
+Registered output is separate from the choice of logical state/output model.
 
-### 7.2 教科書型例題 L23：可重疊的 1011 detector
+### 7.2 L23 — Overlapping 1011 sequence detector
 
-**規格：** 每個 rising edge 接收一個 bit；最近四個輸入為 1011 時報告一次。允許重疊，所以輸入 `1011011` 在第 **4、7** 個 bits 各偵測一次。
+Specification: accept one bit at each rising edge. Indicate every occurrence of the last four bits equal to 1011, with overlap permitted. Stream 1011011 has hits on bits 4 and 7.
 
-狀態表示「已讀內容尾端，與目標開頭相符的最長部分」：
+State is the longest suffix of already accepted bits that matches a proper prefix of 1011.
 
-| 狀態 | 意義 | 編碼 Q1Q0 |
+| State | Meaning | Binary code |
 | --- | --- | --- |
-| S0 | 尚無有效 prefix | 00 |
-| S1 | 尾端為 1 | 01 |
-| S2 | 尾端為 10 | 10 |
-| S3 | 尾端為 101 | 11 |
+| S0 | No meaningful prefix | 00 |
+| S1 | Suffix 1 | 01 |
+| S2 | Suffix 10 | 10 |
+| S3 | Suffix 101 | 11 |
 
-Mealy 輸出 z 代表「目前 state 加上這一個輸入」是否完成匹配：
-
-| Current | X=0：Next / z | X=1：Next / z |
+| State | X=0: next / z | X=1: next / z |
 | --- | --- | --- |
 | S0 | S0 / 0 | S1 / 0 |
 | S1 | S2 / 0 | S1 / 0 |
 | S2 | S0 / 0 | S3 / 0 |
 | S3 | S2 / 0 | S1 / 1 |
 
-S3 遇 1 後回 S1，因為最後一個 1 同時可能是下一次匹配的開頭。S3 遇 0 回 S2，因為尾端 `10` 仍有效。**不能一遇不符就全部回 S0。**
+When S3 sees 1, the final 1 might start the next match. When S3 sees 0, suffix 10 remains useful. Resetting on every mismatch would incorrectly miss overlapping sequences.
 
 ```mermaid
 stateDiagram-v2
@@ -662,15 +598,11 @@ stateDiagram-v2
     S3 --> S1: 1 / 1
 ```
 
-由八種 Q1Q0X 組合可推導 D flip-flop 的輸入與 Mealy 輸出：
+Derive the D inputs and combinational Mealy output:
 
-$$D_0=X$$
-$$D_1=Q_0X'+Q_1Q_0'X$$
-$$z=Q_1Q_0X$$
+$$D_0=X,\quad D_1=Q_0X'+Q_1Q_0'X,\quad z=Q_1Q_0X$$
 
-手算 trace：
-
-| 輸入位置 | X | 目前 state | Next | z |
+| Position | Input | State before | Next | z |
 | --- | --- | --- | --- | --- |
 | 1 | 1 | S0 | S1 | 0 |
 | 2 | 0 | S1 | S2 | 0 |
@@ -680,129 +612,138 @@ $$z=Q_1Q_0X$$
 | 6 | 1 | S2 | S3 | 0 |
 | 7 | 1 | S3 | S1 | 1 |
 
-這是從規格自行推導的例題；設計方法參考 MIT FSM 課程。[R19]
+### 7.3 Encoding and minimization
 
-### 7.3 State encoding 與 state minimization
-
-| 編碼 | K 個 states 所需 flip-flops | 取捨 |
+| Encoding | K states | Trade-off |
 | --- | --- | --- |
-| Binary | 至少 $\lceil\log_2K\rceil$ | 儲存位元較少，解碼可能較複雜 |
-| One-hot | K | 儲存較多，部分轉移／輸出可能較簡單 |
+| Binary | ceil(log2 K) storage bits | Fewer storage bits, potentially complex decode |
+| One-hot | K storage bits | More storage bits, potentially simpler transition/decode |
 
-兩個 states 能合併，必須對所有未來輸入序列產生相同的可觀察輸出行為，不能只看「這一刻輸出一樣」。Moore 可先按輸出分組，再依各輸入下轉到哪一組反覆細分，直到分組不再改變。[R19][R20]
+State equivalence requires equal observable output for every possible future input sequence, not just equal current output. For a Moore machine, begin with output-equivalent partitions and refine according to destination groups for each input.
 
-**教科書型例題 L24：相同輸出仍不能合併。** P/Q 目前輸出皆為 0；輸入 1 時 P→R，而 R 輸出 1；Q→Q 且仍輸出 0。只需輸入 1 就能區分 P/Q，因此不能合併。
+**L24 — Equal current output does not imply equivalent states.** P and Q both output 0. Input 1 takes P→R with output 1, but Q→Q with output 0. One input distinguishes them, so do not merge.
 
-設計中的 unused encoding 也需要策略。HDL 的 `default` 有助於描述已知非法 binary states；不代表實際電路具備完整 soft-error recovery，也不保證從 metastability 自動恢復。
+A default branch in HDL describes a response to encodings covered by that branch; synthesis optimizations and physical errors may need different analysis. It is not proof of comprehensive fault recovery.
 
-### 7.4 生活應用：從規格寫起
+### 7.4 Apply the method to ordinary embedded workflows
 
-| 系統 | 需要記住的狀態 | 容易遺漏的規格 |
+| System | State that matters | Requirement easily omitted |
 | --- | --- | --- |
-| 自動販賣機 | 已投入金額、是否出貨 | 同時投入／取消、找零、缺貨 |
-| 洗衣機 | 洗滌／漂洗／脫水 | 門開啟、暫停、斷電恢復 |
-| 通訊接收器 | 是否找到封包開頭、已收 bytes | 逾時、錯誤資料、重同步 |
-| 感測器警報教學模型 | 正常／待確認／警報 | 解除條件、錯誤感測、手動 reset 優先序 |
+| Vending machine | Credit, dispensing status | Cancel, payment overlap, change, out of stock |
+| Washer | Cycle phase | Pause, door state, recovery |
+| Packet receiver | Header found, bytes collected | Timeout, bad frame, resynchronization |
+| Wearable sensor indication | Settling, valid, stale/error | Loss of samples, reset precedence, recovery |
 
-最後一項只是學習設計情境，不代表現有火災偵測專案已完成此模組。
+A wearable may expose status as valid only after three consecutive valid samples, and return to invalid on timeout. Define count reset, timeout boundary, whether the current edge qualifies and how the flag is consumed. This is a bounded state exercise, not a claim that existing firmware already implements it.
 
 <a id="ld-8"></a>
 
-## CH8 — Memory and Digital Systems：記憶體與系統整合
+## CH8 — Memory and digital systems
 
-> [!NOTE]
-> **讀這一節前：** 記憶體的 word 是一次組織或存取的資料單位，寬度由設計定義；address 是選哪一個位置。Depth 表示位置數，width 表示每位置 bits；總容量是兩者相乘。
+### 8.1 Width, depth and address
 
-### 8.1 先分清 bit、word、address
+A memory with 2^a words of w bits holds 2^a×w data bits. Address selects a word in this model. A CPU byte-address interface can require extra low address bits for selection within a word.
 
-若 memory 有 $2^a$ 個 words，每個 w bits，資料容量為 $2^a\times w$ bits。a 條位址線選 word，w 條資料線傳 word；是否 byte-addressed 是系統介面的另一個決定。
-
-**教科書型例題 L25：用 1K×8 chips 組成 4K×16。** 本題 K=1024，忽略額外控制電路：
-
-1. 寬度：16/8=2 chips 並排，低八位／高八位各一顆。
-2. 深度：4K/1K=4 banks。
-3. 共 2×4=**8 chips**；整體有 12-bit word address、16-bit data。
-4. 低 10 address bits 接每顆 chip，高 2 bits 透過 decoder 選 bank。
-5. 容量=4096×16=65,536 bits=**8 KiB**。
-
-此處 chip select 必須保證讀取時只有被選 bank 驅動匯流排；實際是否用三態 bus 或內部 MUX 依平台而定。[R3][R21]
-
-### 8.2 SRAM、DRAM、ROM 與 register file
-
-| 結構 | 儲存／存取特性 | 常見用途 |
-| --- | --- | --- |
-| Flip-flop register | 小量資料、控制彈性高 | State、pipeline register |
-| Register file | 多個 registers 的讀寫介面；port 數由設計決定 | CPU operands |
-| SRAM | 有供電時不需像 DRAM 一樣週期刷新；仍屬 volatile | Cache、嵌入式記憶體 |
-| DRAM | 以電荷儲存，需 refresh；通常有較高密度 | 主記憶體 |
-| ROM／查表邏輯 | 操作時依 address 讀固定內容 | 常數、解碼、查表 |
-
-「Static RAM」不表示斷電後仍保留；「ROM 行為」也不保證底層使用非揮發製程，例如 FPGA 的 LUT／block RAM 可在配置時載入內容。[R21]
-
-### 8.3 ROM 與 LUT 可以實現布林函數
-
-每個 input combination 當作 address，每個 output bit 當作表格的資料。三個輸入、兩個輸出，需要 8×2=16 個 truth-table bits。單輸出的任意六輸入函數需要 **64 個 truth-table bits**；不包含其他路由與控制成本。[R3][R11]
-
-這說明 FPGA 的 LUT 為何能實作多種邏輯，而不是一張晶片只固定一種功能。實際一個 physical LUT 如何分割、是否支援 RAM，需看器件架構。
-
-### 8.4 Read latency 與 read-during-write
-
-| 介面模型 | 行為 |
-| --- | --- |
-| Asynchronous read | address 改變後，經延遲得到資料 |
-| Synchronous read | address／read command 在 edge 被接收，依介面定義於後續時間輸出 |
-| Same-address read/write | 可能回傳舊值、新值、保持原輸出，或不保證；需查定義 |
-
-不能看到 HDL 的 `mem[address]` 就推斷實際一定是零週期讀取，或一定推導成指定 block RAM。需要依工具支援的 coding pattern 與目標記憶體資源確認。[R22]
-
-### 8.5 Controller 與 datapath 如何合作？
-
-**教科書型例題 L26：逐筆加總四個 samples。** 假設每筆 unsigned 8 bits，最大總和 4×255=1020，需 **10-bit accumulator**。若只用 8 bits 會溢位。
-
-| 狀態 | Control | Datapath 行為 |
-| --- | --- | --- |
-| IDLE | 等待 start | 保持／顯示上一筆結果 |
-| INIT | clear_acc、clear_index | acc=0、index=0 |
-| ACCUM | sample_valid 時 enable | acc 加 sample；index 計已接受筆數 |
-| DONE | done=1 | 輸出結果並等待下一次控制 |
+**L25 — Build 4K×16 from 1K×8 chips.** Two chips in parallel widen each bank to 16 bits. Four banks expand depth. Total eight chips, 12-bit word address, 16-bit data. Low ten address bits select within chips; high two select bank through decoder. Capacity=4096×16=65,536 bits=8 KiB. Only appropriate selected bank should drive the read bus; actual implementation might use a MUX rather than physical tristate logic.
 
 ```mermaid
 flowchart TD
-    IN[Sample and valid] --> DP[Adder and registers]
-    CT[Controller FSM] -->|clear and enable| DP
-    DP -->|count and status| CT
-    CT --> OUT[Done]
-    DP --> RES[Sum]
+    ADDR["12-bit word address"] --> HI["2 high bits"]
+    ADDR --> LO["10 low bits"]
+    HI --> DEC["Bank decoder"]
+    DEC --> B0["Bank 0: two 1K x 8 chips"]
+    DEC --> B1["Bank 1: two 1K x 8 chips"]
+    DEC --> B2["Bank 2: two 1K x 8 chips"]
+    DEC --> B3["Bank 3: two 1K x 8 chips"]
+    LO --> B0
+    LO --> B1
+    LO --> B2
+    LO --> B3
+    B0 --> M["Select 16-bit data"]
+    B1 --> M
+    B2 --> M
+    B3 --> M
 ```
 
-若來源可能停頓，只有 `sample_valid` 時才能更新；若有 ready/valid handshake，就應在兩者皆 1 的 edge 才視為一次傳輸。資料讀取 latency 也要與狀態轉移對齊，不能尚未拿到 sample 就累加。[R19][R22]
+### 8.2 Memory technologies and organization
 
-**應用：** 感測器平均值、像素區塊加總、封包 checksum 都可拆成控制與資料路徑；同一個 adder 反覆使用可節省資源，但增加完成整批工作的週期數。
+| Structure | Characteristics | Typical use |
+| --- | --- | --- |
+| FF register | Flexible state bits | Controllers/pipelines |
+| Register file | Several registers and designed read/write ports | CPU operands |
+| SRAM | No DRAM-style periodic refresh while powered; volatile | Cache or MCU RAM |
+| DRAM | charge storage, refresh needed | Dense main memory |
+| ROM/table | Read values addressed by input | Constants, lookup functions |
+
+Static RAM is not nonvolatile. ROM behavior can be implemented by RAM loaded at configuration time. Check technology and target rather than inferring from a name.
+
+### 8.3 ROM and LUT as functions
+
+Treat input combination as an address and output vector as stored word. Three inputs and two outputs require 8×2=16 truth-table bits. An arbitrary six-input one-output function takes 64 truth-table bits before routing/control. An FPGA LUT implements supported functions using configurable storage and selection circuitry. Actual device LUT size and split/RAM modes depend on architecture.
+
+### 8.4 Read latency and collisions
+
+| Contract | Description |
+| --- | --- |
+| Asynchronous read | Address changes produce data after propagation |
+| Synchronous read | Edge accepts request, output at specified later time |
+| Same-address simultaneous read/write | Old data, new data, held result, or unspecified depending on defined mode |
+
+HDL indexing a memory does not guarantee a particular block RAM resource or read latency. Follow the vendor's inference templates and inspect synthesis reports. A reference model must match the selected collision semantics.
+
+### 8.5 Control and datapath partition
+
+**L26 — Accumulate four unsigned eight-bit samples.** Max total=4×255=1020, at least ten accumulator bits. Use controller state to determine when to clear, accumulate and report.
+
+| State | Control | Datapath |
+| --- | --- | --- |
+| IDLE | Wait start | Hold previous result |
+| INIT | Clear accumulator and count | acc=0, index=0 |
+| ACCUM | Enable on accepted sample | Add and update accepted count |
+| DONE | Result available | Retain result until contract allows new start |
+
+```mermaid
+flowchart TD
+    IN["Sample and valid"] --> DP["Adder and registers"]
+    CT["Controller FSM"] -->|Clear and enable| DP
+    DP -->|Accepted count and status| CT
+    CT --> OUT["Done"]
+    DP --> RES["Sum"]
+```
+
+If input can stall, count only handshakes or specified valid events, not every clock. A memory data response might lag its request; align accumulation decision and data. Reusing one adder can trade area for cycles. This provides a practical foundation for a later hardware sensor average or checksum.
 
 <a id="ld-9"></a>
+<a id="s1"></a>
 
-## CH9 — Advanced Digital Design：HDL、同步與驗證
+## CH9 — Hardware description and FPGA design
 
-> [!NOTE]
-> **讀這一節前：** Simulation（模擬）按模型追蹤行為；synthesis（合成）把描述轉為硬體結構；STA 檢查路徑時間。三者回答不同問題，模擬輸出正確不代表時脈一定跑得動。
+### 9.1 Hardware is concurrent
 
-### 9.1 HDL 描述硬體，不是逐行執行的 CPU 程式
+An FPGA (field-programmable gate array) contains configurable logic and routing, flip-flops, and device-dependent memory/DSP/clocking resources. HDL describes circuit behavior and structure. RTL describes transfers between registers and combinational logic. Synthesis maps eligible RTL to a netlist, placement and routing allocate physical resources and connections, and a bitstream configures a supported device. A bitstream is not a CPU executable.
 
-SystemVerilog 模組內的多個 hardware processes 可同時運作；`always_comb` 用來描述組合邏輯，`always_ff` 描述受 edge 控制的暫存器行為。[R22]
-
-| 寫法 | 本篇採用的規則 | 常見問題 |
+| Term or construct | Meaning | Pitfall |
 | --- | --- | --- |
-| `assign` | 持續的組合連接 | 與 procedural assignment 混用造成多重驅動 |
-| `always_comb` | Blocking `=`，所有路徑都指派輸出 | 漏寫分支而推導出 latch |
-| `always_ff` | Nonblocking `<=`，清楚列 clock/reset | 誤把更新後值當成同一 edge 可立即讀到 |
+| HDL | Verilog, SystemVerilog, VHDL, etc. | Simulation semantics do not make every construct synthesizable |
+| assign | Continuous assignment | Multiple drivers |
+| always_comb | Combinational procedure, use blocking assignment and assign every path | Accidental latch from incomplete assignment |
+| always_ff @(posedge clk) | Edge-triggered registers, commonly nonblocking assignments | Reading old values is intentional |
+| Static-bound for loop | Can synthesize repeated logic | A loop does not automatically take multiple cycles |
+| #delay | Simulation time control | Not a generic synthesizable delay component |
+| LUT / FF / block RAM / DSP | Resources on a target FPGA family | Resource inference and availability are target-specific |
+| Testbench | Applies input and checks output | No testbench means no demonstrated coverage |
+| STA | Checks constrained paths under timing models | Not a functional simulation |
 
-例如 `q1 <= d; q2 <= q1;` 在同一個 edge 讓 q2 取得**舊 q1**，表示兩級暫存器，不是把 d 瞬間穿過兩級。`#delay` 可用於 testbench，但不是一般可綜合的延遲電路指令。
+**F1 — Pipeline old values and nonblocking semantics.** For clocked `a <= in; b <= a;` with a=b=0, inputs 3,5,7 at successive edges produce (3,0),(5,3),(7,5). For `a <= b; b <= a;`, a=1,b=0 becomes a=0,b=1. Both right-hand sides evaluate before scheduled nonblocking updates take effect.
 
-### 9.2 教科書型例題 L27：帶 registered output 的 detector
+The [ECEN 5863 historical public course page](https://sites.google.com/colorado.edu/ecen5863) provides subject context; confirm actual course tools and syllabus with the current offering. The examples here use SystemVerilog and are not a promise that a given semester uses that HDL.
 
-下列 RTL 實作 L23 的轉移，另把偵測結果放進輸出暫存器。`hit` 在接收第 4 個符合的 bit 的 edge **之後**為 1，保持到下一個 edge。因此不要把 `hit` 的波形誤認為未註冊的 Mealy z。
+### 9.2 L27 — Registered sequence detector RTL
+
+We implement L23 and put its detection result in hit. Reset is active-high and synchronous. Inputs must meet timing and are one bit per effective cycle. The hit signal is high **after** the edge accepting the last bit of a match, until another edge updates it. It is not the unregistered Mealy signal.
 
 ```systemverilog
+`timescale 1ns/1ps
 module seq1011 (
     input  logic clk,
     input  logic rst,
@@ -842,13 +783,11 @@ module seq1011 (
 endmodule
 ```
 
-本例 rst 為 active-high synchronous reset；bit_in 必須在 clock edge 附近符合 setup/hold，且每 cycle 都有一筆有效輸入。需要 valid／enable 時，state 與 hit 的行為要另外定義。非同步外部訊號不能直接假設符合這個介面。
+Tests must include reset, all-zero, all-one, pattern 1011, overlap 1011011, reset mid-prefix and longer streams. A handshake or sample enable would need a separately defined contract. External asynchronous signals cannot be assumed synchronous.
 
-**檢核方式：** reset、全 0、全 1、1011、1011011、尚未匹配完就 reset，以及隨機 bitstream 都應測試。RTL 程式片段以官方 coding guidance 及狀態表核對；本次未在 HDL simulator 或 FPGA 上執行，不標示為 synthesis／timing 已通過。[R22]
+### 9.3 L10/L11/L23 reference model
 
-### 9.3 可執行的 Python 功能參考模型
-
-把下列完整程式存為 `logic_checks.py`，用 `python3 logic_checks.py` 執行。它比較**狀態表、推導方程式與獨立字串匹配**，也檢查 K-map 結果；不模擬 analog metastability 或 gate delays。
+Save as logic_checks.py and run python3 logic_checks.py. The program checks the K-map expression over all sixteen rows, valid BCD digits, transition equations and matching independently against direct substring comparisons.
 
 ```python
 from itertools import product
@@ -906,179 +845,634 @@ if __name__ == "__main__":
     check_logic()
 ```
 
-預期輸出：`PASS: K-map, BCD, FSM equations, 8191 input sequences`。這是 0–12 bits 長度的全部序列，不是所有無限長序列的形式化證明，也不是對 SystemVerilog 原始碼進行模擬。
+Expected: PASS: K-map, BCD, FSM equations, 8191 input sequences. This is every bit stream of length zero through twelve, not proof for infinitely long streams, and not execution of the SystemVerilog module by itself.
 
-### 9.4 Metastability 與 clock domain crossing（CDC）
+<a id="s2"></a>
 
-非同步訊號若在擷取窗口改變，flip-flop 可能進入 metastability，無法保證在一般 clk-to-Q 規格內解析成合法 0/1。多級 synchronizer 增加解析時間，**降低失效機率而非降為零**；級數要依時脈、事件率、製程與 MTBF 需求決定。[R23]
+### 9.4 Width, signedness, fixed point and pipelining
 
-| 要跨越的訊號 | 可考慮的方法 | 界線 |
+**F2 — Eight unsigned 12-bit values.** Maximum 8×4095=32760, fits 15 bits. Widen operands before addition; in HDL, context and expression width rules can truncate intermediate results. For a balanced tree, two 12-bit inputs need 13 bits, four need 14, eight need 15.
+
+**F3 — Signed fixed-point multiplication.** Signed 16-bit stored integer divided by 256 (eight fractional bits). 1.5→384, −0.25→−64. Product integer −24576 with sixteen fractional bits represents −0.375. To restore eight fractional bits, scale by 256 with an explicit rounding and saturation policy, here exactly −96. Right shift of a negative signed quantity can implement a different rounding rule from truncation toward zero. Test near zero and saturation limits.
+
+**F4 — Pipeline tradeoff.** One nine-ns combinational path, clock-to-Q 0.4 ns, setup 0.6 ns: T≥10 ns, ideal 100 MHz. Split into three equal three-ns combinational paths with registers: T≥4 ns, ideal 250 MHz. In this simplified model three cycles from input capture to output capture take 12 ns. Throughput may improve while single-record latency increases. Preserve valid, metadata and frame boundaries alongside data.
+
+```mermaid
+flowchart LR
+    X["Input data and valid"] --> A["Stage 1 logic"]
+    A --> RA["Data and valid registers"]
+    RA --> B["Stage 2 logic"]
+    B --> RB["Data and valid registers"]
+    RB --> C["Stage 3 logic"]
+    C --> RC["Output registers"]
+```
+
+**F9 — Distinguish latency and initiation interval.** 50 MHz, eight-cycle pipeline latency, initiation interval one; period=20 ns. First result 160 ns after first accepted input. One hundred accepted inputs at consecutive cycles produce last result after 8+99=107 cycles, 2.14 µs from first input. This assumes no stalls. Backpressure must be counted explicitly.
+
+<a id="s3"></a>
+
+## CH10 — Streams, FIFOs and FPGA/software integration
+
+### 10.1 Ready/valid handshake
+
+An agreed synchronous interface transfers exactly one record on an edge where both valid and ready are high. The producer offers a record and must hold its valid and payload until accepted. The receiver can apply backpressure by deasserting ready. This local interface contract is inspired by widely used ready/valid protocols; full AXI also imposes additional requirements, so this simple protocol is not a full AXI implementation.
+
+| Valid | Ready | Transfer on edge? |
 | --- | --- | --- |
-| 維持足夠久的單一 level | Destination domain 的多級 synchronizer | 不是準確延遲固定為兩 cycles 的保證 |
-| 短 pulse | Pulse stretch、toggle 或 handshake | 單純兩級 FF 可能整個漏接 |
-| 彼此獨立的多個 flags | 分別同步 | 必須真的是獨立訊號 |
-| 同一數值的多位元 bus | Handshake、適當 Gray pointer 或 async FIFO | 逐 bit 同步不能保證整筆資料一致 |
+| 0 | 0 or 1 | No |
+| 1 | 0 | No, preserve pending data |
+| 1 | 1 | Yes |
 
-例如 binary counter 0111→1000，有四個 bits 改變，跨時脈逐 bit 擷取可能湊到不存在的數值。AMD 的 array synchronizer 文件也明確要求每個 bit 互相獨立，否則需改用適當的 coherent transfer 機制。[R24]
+**F5 — Trace.** valid=[1,1,1,0], ready=[0,0,1,1]. Only edge 3 accepts a record. First three offered payloads must match. Counting valid alone would count three despite just one transfer.
 
-### 9.5 Debounce 與同步是兩件事
+**L30 — Count accepted sensor records.**
 
-Mechanical switch 可能在按下／放開時多次彈跳。Synchronizer 處理取樣風險；debouncer 處理多次有效邏輯跳變。二者不能互相替代。[R25]
+| Edge | Valid | Ready | Data | Transfer | Total |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 1 | 0 | A | 0 | 0 |
+| 1 | 1 | 1 | A | 1 | 1 |
+| 2 | 1 | 1 | B | 1 | 2 |
+| 3 | 0 | 1 | Ignored | 0 | 2 |
 
-**教科書型例題 L28：連續樣本去彈跳。** 假設已同步的按鍵每 1 ms 取樣一次，連續 20 筆相同才接受新狀態，counter 需能表示 0–20，至少 **5 bits**。20 個樣本之間跨 19 個取樣間隔，因此相對於一次理想且持續的新 level，忽略同步器延遲時，接受延遲約為 **19–20 ms**，不是嚴格保證「已穩定滿 20 ms」。
+```mermaid
+sequenceDiagram
+    participant P as Producer
+    participant R as Receiver
+    P->>R: Edge 0: valid A
+    R-->>P: ready 0 (hold A)
+    P->>R: Edge 1: valid A
+    R-->>P: ready 1 (accept A)
+    P->>R: Edge 2: valid B
+    R-->>P: ready 1 (accept B)
+```
 
-若規格要求第一個不同樣本後再經過至少 20 ms，可計算 elapsed ticks，或要求更多連續樣本，明訂起算點。門檻需依開關實測與使用體驗選擇；20 ms 只是本題假設。
+A handshake is counted at the edge, not by momentarily seeing both values during a cycle. Define reset termination/cancellation, timing and data stability. Avoid accidental combinational cycles when connecting interfaces.
 
-### 9.6 Reset、clock enable 與 clock gating
+### 10.2 FIFO capacity and explicit behavior
 
-Asynchronous reset 的 assert 不需 clock，但 deassert 應按 domain 安排同步，避免 recovery/removal 問題；同步 reset 也必須維持到被有效 edge 接收。[R15]
+A synchronous FIFO uses one clock for push and pop. Define depth, full/empty behavior, reset, overflow policy, simultaneous accepted push/pop, data availability and ordering. A ring using one unused slot has usable capacity depth−1; a count-based implementation can use all entries if designed correctly.
 
-在 FPGA 入門設計中，先使用共同 clock 與 clock enable。若需要 gating，使用平台支援的專用資源與約束，不將普通 LUT 的 AND 輸出當作可靠 clock。不同平台對 reset／clock 資源的最佳策略可能不同。[R26]
+**F6 — Capacity.** At most one new record/cycle; consumer stalls 12 cycles; initial occupancy three. Peak occupancy 15 if producer continues and no pop. Depth 16 has one entry remaining when all 16 usable. With a one-slot-empty convention, capacity 15 and now exactly full. A larger finite queue only absorbs bursts; if long-term producer rate exceeds consumer rate, overload is inevitable.
 
-### 9.7 Simulation、synthesis、STA 與實機驗證
+```mermaid
+flowchart LR
+    P["Source"] -->|Valid and accepted push| Q["FIFO storage and pointers"]
+    Q -->|Output valid and accepted pop| C["Sink"]
+    Q -.->|Ready based on free capacity| P
+    C -.->|Ready| Q
+    Q --> S["Occupancy, full and empty"]
+```
 
-| 階段 | 可以確認什麼 | 不能單獨保證什麼 |
+**Worked timing contract for a depth-four FIFO:** choose a simple registered-storage, non-fall-through FIFO. Pre-edge full rejects a push, even if pop also occurs; this deliberately sacrifices full-boundary throughput for clarity. Pre-edge empty does not offer output even when a push occurs. If not full and not empty, simultaneous accepted push/pop keeps occupancy unchanged. On reset clear pointers and count; stored bits are logically invalid until rewritten. Reading uninitialized storage is not an error if its output valid is false and it is never consumed.
+
+| Pre-edge occupancy | Input valid | Output ready | Events | Next occupancy |
+| --- | --- | --- | --- | --- |
+| 0 | 1 | 1 | Push only | 1 |
+| 1 | 1 | 1 | Push + pop | 1 |
+| 3 | 1 | 0 | Push only | 4 |
+| 4 | 1 | 1 | Pop only | 3 |
+| 4 | 1 | 0 | Neither | 4 |
+
+### 10.3 F8 — Saturating arithmetic
+
+Unsigned eight-bit saturating add should produce min(a+b,255). There are 65,536 ordered input pairs. Widen operands to nine bits, then choose 255 when carry out is set. Wrapping arithmetic instead returns low eight bits; for 255+1, saturating=255 and wrapping=0. Define signed and unsigned saturation separately.
+
+```systemverilog
+`timescale 1ns/1ps
+module sat_add8 (
+    input  logic [7:0] a, b,
+    output logic [7:0] y
+);
+    logic [8:0] full_sum;
+    assign full_sum = {1'b0, a} + {1'b0, b};
+    assign y = full_sum[8] ? 8'hff : full_sum[7:0];
+endmodule
+```
+
+### 10.4 One-entry elastic stage
+
+This example is intentionally a simple local ready/valid interface with a combinational ready path; it is not an AXI-compliant stand-alone endpoint. State full indicates one pending record. If empty, accept one. If full and consumer ready, permit replacement at the same edge. A stalled output is retained.
+
+```systemverilog
+`timescale 1ns/1ps
+module elastic8 (
+    input  logic clk, rst,
+    input  logic in_valid,
+    output logic in_ready,
+    input  logic [7:0] in_data,
+    output logic out_valid,
+    input  logic out_ready,
+    output logic [7:0] out_data
+);
+    logic full;
+    assign out_valid = full;
+    assign in_ready = !full || out_ready;
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            full <= 1'b0;
+            out_data <= 8'b0;
+        end else if (in_ready) begin
+            full <= in_valid;
+            if (in_valid) out_data <= in_data;
+        end
+    end
+endmodule
+```
+
+Reset cancels pending data in this teaching interface. The testbench should not count handshakes during reset. A long chain of such stages may form a slow combinational ready path; pipeline control or use an appropriate skid buffer when needed. Do not infer valid data when out_valid=0.
+
+### 10.5 A synchronous FIFO reference RTL
+
+This fixed depth-four, eight-bit example implements the conservative contract from 10.2. The asynchronous read is deliberate; infer actual block-memory style only from platform-specific coding rules. Uninitialized RAM contents are irrelevant until out_valid. This example requires no asynchronous clock or CDC.
+
+```systemverilog
+`timescale 1ns/1ps
+module fifo4x8 (
+    input  logic clk, rst,
+    input  logic in_valid,
+    output logic in_ready,
+    input  logic [7:0] in_data,
+    output logic out_valid,
+    input  logic out_ready,
+    output logic [7:0] out_data
+);
+    logic [7:0] mem [0:3];
+    logic [1:0] wr_ptr, rd_ptr;
+    logic [2:0] count;
+    logic push, pop;
+    assign in_ready = (count < 3'd4);
+    assign out_valid = (count != 3'd0);
+    assign push = in_valid && in_ready;
+    assign pop = out_valid && out_ready;
+    assign out_data = mem[rd_ptr];
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            wr_ptr <= 2'd0;
+            rd_ptr <= 2'd0;
+            count <= 3'd0;
+        end else begin
+            if (push) begin
+                mem[wr_ptr] <= in_data;
+                wr_ptr <= wr_ptr + 2'd1;
+            end
+            if (pop) rd_ptr <= rd_ptr + 2'd1;
+            case ({push, pop})
+                2'b10: count <= count + 3'd1;
+                2'b01: count <= count - 3'd1;
+                default: count <= count;
+            endcase
+        end
+    end
+endmodule
+```
+
+Pointers use two-bit wrap; count uses three bits to represent zero through four. Under this contract, simultaneous push/pop when occupancy is 1–3 writes a different slot from the head read. At full, there is no push, so collision semantics are not needed. Finer optimizations may require explicit same-address read/write behavior.
+
+### 10.6 CPU and FPGA cooperation
+
+A processor may configure a hardware peripheral via memory-mapped control/status registers and send streams through DMA. Define register access sizes, reset defaults, read side effects, write-one-to-clear semantics, busy/start/done behavior, error reporting and version compatibility. A driver writing start twice must have specified behavior: ignored, error, or queued. Test the software-like transaction sequence in simulation before connecting to a physical bus.
+
+```mermaid
+flowchart LR
+    CPU["Firmware / driver"] --> REG["Control and status register interface"]
+    REG --> CT["Hardware controller"]
+    DMA["DMA / stream input"] --> BUF["FIFO"]
+    BUF --> DP["Datapath"]
+    CT -.-> DP
+    DP --> OUT["FIFO / stream output"]
+    CT --> IRQ["Completion or error"]
+    IRQ --> CPU
+```
+
+An actual bus interface has timing and ordering rules beyond abstract register access. For a first project, avoid building a complete custom CPU, AXI subsystem and asynchronous FIFO simultaneously. Start with a small checked block, then integrate.
+
+<a id="s4"></a>
+
+## CH11 — CDC, reset, debounce and verification
+
+### 11.1 Metastability and crossing clock domains
+
+When a changing signal violates a flip-flop's sampling aperture, the resulting analog state may take extra time to settle. Adding appropriately implemented synchronizer stages allows more resolution time and reduces the probability of a failure reaching downstream logic; it cannot eliminate risk or guarantee exactly a two-cycle response. Synchronizer depth and MTBF depend on destination rate, event rates, device technology and constraints.
+
+| Crossing | Candidate mechanism | Critical assumption |
 | --- | --- | --- |
-| 功能模型／truth table | 數學與狀態轉移是否符合規格 | HDL 寫法與物理時序 |
-| RTL simulation | Testbench 覆蓋到的 HDL 行為 | 未測輸入、metastability 失效率 |
-| Synthesis | RTL 映射成邏輯資源；檢查 latch 等 | 佈線後所有 timing 已通過 |
-| Static timing analysis（STA） | 在正確 constraints 與模型下檢查路徑 | 演算法功能與板級訊號完整性 |
-| Hardware validation | 真實器件／板卡情境下的觀察 | 所有未測製程、環境與故障條件 |
+| Single slow-changing level | Destination multi-stage synchronizer | Input remains stable long enough; appropriate constraints |
+| Short pulse | Stretch, toggle protocol or acknowledged handshake | Event spacing and reset semantics |
+| Multiple independent flags | Separate synchronizers | They really are independent |
+| Coherent multi-bit word | Handshake with stable data or asynchronous FIFO | Coherent snapshot/ownership and timing |
+| Gray-coded FIFO pointer | Correct async FIFO structure and synchronization | Single-change sequence and physical skew constraints |
 
-功能正確後，還要平衡 timing、資源使用與功耗。更多 pipeline registers 可能提高吞吐量，但增加延遲及 clock 負載；共用運算單元節省資源，但可能需要更多 cycles。[R12][R22]
+**F7 — Missed pulse.** Destination edges 20 ns apart, source pulse only 5 ns. If pulse occurs wholly between edges, a two-stage destination synchronizer may never see it. More stages do not stretch the pulse.
 
-### 9.8 一個可完成的學習專題
+Binary count 0111→1000 changes four bits. Independently synchronizing each can deliver a value that never existed in source state. Gray code can reduce simultaneous bit transitions for sequential pointers, but doesn't guarantee safe transfer of arbitrary words. Use validated vendor CDC primitives or carefully reviewed protocol and constraints. Timing exceptions do not implement synchronization.
 
-**按鍵控制的 mod-6 計數顯示器：** 先以合成輸入測 counter，再依序加入 reset、clock enable、同步、debounce、顯示 decoder。每一步都保存輸入與預期結果；不要一次把所有模組接上後才找錯。
+```mermaid
+flowchart LR
+    SRC["Asynchronous source level"] --> FF1["Destination FF 1"]
+    FF1 --> FF2["Destination FF 2"]
+    FF2 --> USE["Destination logic"]
+    DCLK["Destination clock"] -.-> FF1
+    DCLK -.-> FF2
+```
 
-這是建議的後續練習，倉庫目前沒有完整 FPGA project、pin constraints 或 board measurements。MacBook 與 Raspberry Pi 都可以閱讀筆記、跑 Python；FPGA bitstream 的工具支援需依器件與供應商另行核對。
+Do not tap the first FF output for ordinary destination logic; the second (or later) stage is the synchronized interface. A two-flop diagram is illustrative only; use target-specific attributes, placement, constraints and rates when implementing. For unrelated clocks, coordinated startup and reset handling also matter.
+
+### 11.2 Debounce versus synchronization
+
+Mechanical switching may create several valid digital transitions around one physical press. Synchronization mitigates metastability propagation; debounce defines when the observed logical level is stable enough. Neither solves the other.
+
+**L28 — Consecutive stable samples.** Assume button has already been synchronized, sample every 1 ms, accept new level after 20 consecutive equal samples. Count 0..20 requires five bits. First through twentieth sample cover 19 sample intervals. Ignoring synchronizer delay, an ideal persistent transition is accepted after about 19–20 ms depending on phase. This is not a guarantee of a full 20 ms after the first observed sample. To require a full duration, count elapsed intervals explicitly. Choose threshold from actual switches and desired behavior, not an arbitrary value.
+
+```mermaid
+flowchart LR
+    SW["Mechanical switch"] --> SY["Synchronize"]
+    SY --> DB["Consecutive-sample debounce"]
+    DB --> EDGE["Optional edge detection"]
+    EDGE --> CTR["Counter or FSM enable"]
+```
+
+### 11.3 Reset and clock enable
+
+Define reset polarity, assertion/deassertion conditions and startup sequencing for every domain. Asynchronous assertion is not tied to a clock edge, but deassertion usually needs synchronization in that domain to satisfy recovery/removal. Synchronous reset must be present at a sampling edge. If FIFO ends reset at different times, decide whether prior data is discarded and how endpoints agree when communication may resume.
+
+For an introductory FPGA design keep one clock and use enables/ticks. If gating really is needed, use platform-supported dedicated resources and constraints. Do not use a normal LUT AND output as a general clock. RTL digital simulation does not model analog metastability in full.
+
+<a id="s5"></a>
+
+### 11.4 Specification to testbench, synthesis and timing closure
+
+| Stage | Evidence | Does not replace |
+| --- | --- | --- |
+| Specification / reference model | Defined bit-precise behavior and assumptions | RTL correctness |
+| Code review | Width, reset, paths and state transition review | Exhaustive or systematic behavioral testing |
+| RTL simulation | Stimulus, expected/actual results and protocol timing under modeled conditions | Physical timing, untested input behavior |
+| Synthesis | Mapped logic, inferred resources and warnings | Post-route timing |
+| Place-and-route / STA | Timing report for clocks, I/O and path constraints under selected models | CDC protocol and application correctness |
+| CDC analysis | Structural crossing checks and assumptions | Every unmodeled protocol failure |
+| Hardware validation | Observed board conditions/signals | All corners and untested workloads |
+
+A basic testbench drives inputs before sampling edge, captures outputs with correct scheduling, maintains a reference model, and fails loudly on discrepancies. Use directed tests near full/empty/reset, then randomized transactions. Assertions can check invariants (count range, output stability on stall, conservation and ordering). Coverage describes what was explored; even 100% of chosen coverage metric may miss a specification error.
+
+Mac users can run RTL simulation/lint first via supported Verilator installations; Icarus Verilog is another possible open-source simulator. FPGA bitstream toolchains and board-specific programming may need campus facilities or a supported remote Linux/Windows environment. Verify the selected FPGA, license and OS support before assuming M2 compatibility.
+
+### 11.5 Self-checking RTL simulation
+
+All five source files and a runner are available in [the RTL lab folder](ESE_Core/examples/rtl). With Icarus Verilog installed, run `sh ESE_Core/examples/rtl/run_sim.sh` from the repository root. To study or reproduce the lab manually, extract seq1011.sv, sat_add8.sv, elastic8.sv and fifo4x8.sv (one module per file), and save the following testbench as tb_logic.sv. It checks output only when valid, and reference state uses accepted transfers rather than blindly copying RTL internals. It also models the FIFO's specified conservative full behavior. The deterministic pseudo-random stream is a repeatable stimulus, not random physical behavior.
+
+```systemverilog
+`timescale 1ns/1ps
+module tb_logic;
+    logic clk=0;
+    always #5 clk=~clk;
+
+    logic rst_d=1, bit_in=0, hit;
+    seq1011 detector(clk,rst_d,bit_in,hit);
+
+    logic [7:0] a=0, b=0, y;
+    sat_add8 saturate(a,b,y);
+
+    logic rst_f=1, fv=0, fr, ovf, orf=0;
+    logic [7:0] fd=0, ofd;
+    fifo4x8 fifo(clk,rst_f,fv,fr,fd,ovf,orf,ofd);
+
+    logic rst_e=1, ev=0, er, ove, ore=0;
+    logic [7:0] ed=0, oed;
+    elastic8 elastic(clk,rst_e,ev,er,ed,ove,ore,oed);
+
+    integer seq_cases=0, sat_cases=0, fifo_cycles=0, elastic_cycles=0;
+    integer f_count=0, e_count=0;
+    logic [7:0] expected_q [0:3];
+    logic [7:0] expected_e;
+    logic [31:0] rng=32'h12345678;
+    function automatic logic [31:0] next_rng(input logic [31:0] x);
+        logic [31:0] t;
+        begin
+            t=x^(x<<13); t=t^(t>>17); next_rng=t^(t<<5);
+        end
+    endfunction
+
+    // Drive on falling edge; sample before and after next rising edge.
+    task automatic f_step(
+        input logic reset_now, offer, take,
+        input logic [7:0] data
+    );
+        logic push_expected, pop_expected;
+        begin
+            @(negedge clk);
+            rst_f=reset_now; fv=offer; orf=take; fd=data;
+            #1;
+            push_expected=offer && (f_count<4);
+            pop_expected=take && (f_count>0);
+            if (!reset_now) begin
+                if (fr !== (f_count<4) || ovf !== (f_count>0))
+                    $fatal(1,"FIFO flag mismatch");
+                if (f_count>0 && ofd !== expected_q[0])
+                    $fatal(1,"FIFO data mismatch");
+            end
+            @(posedge clk);
+            if (reset_now) f_count=0;
+            else begin
+                if (pop_expected) begin
+                    for (integer k=0;k<3;k=k+1)
+                        expected_q[k]=expected_q[k+1];
+                    f_count=f_count-1;
+                end
+                if (push_expected) begin
+                    expected_q[f_count]=data;
+                    f_count=f_count+1;
+                end
+            end
+            #1;
+            if (fr !== (f_count<4) || ovf !== (f_count>0))
+                $fatal(1,"FIFO next flags");
+            if (f_count>0 && ofd !== expected_q[0])
+                $fatal(1,"FIFO next data");
+            fifo_cycles=fifo_cycles+1;
+        end
+    endtask
+
+    task automatic e_step(
+        input logic reset_now, offer, take,
+        input logic [7:0] data
+    );
+        logic push_expected, pop_expected;
+        begin
+            @(negedge clk);
+            rst_e=reset_now; ev=offer; ore=take; ed=data;
+            #1;
+            push_expected=offer && ((e_count==0) || take);
+            pop_expected=take && (e_count>0);
+            if (!reset_now) begin
+                if (er !== ((e_count==0)||take) || ove !== (e_count>0))
+                    $fatal(1,"Elastic flags");
+                if (e_count>0 && oed !== expected_e)
+                    $fatal(1,"Elastic data");
+            end
+            @(posedge clk);
+            if (reset_now) e_count=0;
+            else begin
+                if (pop_expected) e_count=0;
+                if (push_expected) begin
+                    expected_e=data; e_count=1;
+                end
+            end
+            #1;
+            if (ove !== (e_count>0)) $fatal(1,"Elastic next valid");
+            if (e_count>0 && oed !== expected_e) $fatal(1,"Elastic next data");
+            elastic_cycles=elastic_cycles+1;
+        end
+    endtask
+
+    initial begin : run
+        integer sum, history, consumed;
+        logic expected_hit, pending;
+        logic [7:0] payload;
+        logic take, accepted;
+
+        // All ordered unsigned 8-bit operand pairs.
+        for (integer i=0;i<256;i=i+1)
+            for (integer j=0;j<256;j=j+1) begin
+                a=i[7:0]; b=j[7:0]; #1;
+                sum=i+j; if (sum>255) sum=255;
+                if (y !== sum[7:0]) $fatal(1,"Saturation error");
+                sat_cases=sat_cases+1;
+            end
+
+        // All binary sequences of lengths zero through twelve.
+        for (integer len=0;len<=12;len=len+1)
+            for (integer word=0;word<(1<<len);word=word+1) begin
+                @(negedge clk); rst_d=1;
+                @(posedge clk); #1;
+                if (hit !== 1'b0) $fatal(1,"Detector reset");
+                history=0; consumed=0;
+                for (integer k=len-1;k>=0;k=k-1) begin
+                    @(negedge clk); rst_d=0; bit_in=word[k];
+                    history=((history<<1)|(bit_in ? 1:0))&15;
+                    consumed=consumed+1;
+                    expected_hit=(consumed>=4 && history==11);
+                    @(posedge clk); #1;
+                    if (hit !== expected_hit) $fatal(1,"Detector mismatch");
+                end
+                seq_cases=seq_cases+1;
+            end
+
+        // Fill, stall, drain, then randomized source with stable pending data.
+        f_step(1,0,0,0);
+        for (integer i=0;i<4;i=i+1) f_step(0,1,0,i[7:0]);
+        f_step(0,1,0,8'h55);
+        f_step(0,1,1,8'h55); // full before edge: pop only
+        f_step(0,1,1,8'h55); // now accepted, simultaneous pop
+        for (integer i=0;i<4;i=i+1) f_step(0,0,1,0);
+        pending=0; payload=0;
+        for (integer i=0;i<2000;i=i+1) begin
+            rng=next_rng(rng);
+            if (!pending) begin pending=rng[0]; payload=rng[15:8]; end
+            take=rng[1]; accepted=pending && (f_count<4);
+            f_step(0,pending,take,payload);
+            if (accepted) pending=0;
+        end
+        if (pending) begin
+            if (f_count==4) f_step(0,1,1,payload);
+            f_step(0,1,1,payload);
+        end
+        for (integer i=0;i<4;i=i+1) f_step(0,0,1,0);
+        f_step(0,1,0,8'ha5); f_step(1,0,0,0);
+
+        e_step(1,0,0,0);
+        e_step(0,1,0,8'h11);
+        e_step(0,1,0,8'h22); // pending while full and stalled
+        e_step(0,1,1,8'h22); // consume and replace
+        e_step(0,0,1,0);
+        pending=0; payload=0;
+        for (integer i=0;i<2000;i=i+1) begin
+            rng=next_rng(rng);
+            if (!pending) begin pending=rng[0]; payload=rng[23:16]; end
+            take=rng[1]; accepted=pending && ((e_count==0)||take);
+            e_step(0,pending,take,payload);
+            if (accepted) pending=0;
+        end
+        if (pending) e_step(0,1,1,payload);
+        e_step(0,0,1,0);
+        e_step(0,1,0,8'h37); e_step(1,0,0,0);
+
+        $display("PASS: %0d additions; %0d detector streams; %0d FIFO cycles; %0d elastic cycles",
+            sat_cases,seq_cases,fifo_cycles,elastic_cycles);
+        $finish;
+    end
+endmodule
+```
+
+
+Run in a directory containing the five source files with Icarus Verilog supporting SystemVerilog:
+
+```sh
+iverilog -g2012 -s tb_logic -o tb_logic.vvp seq1011.sv sat_add8.sv elastic8.sv fifo4x8.sv tb_logic.sv
+vvp tb_logic.vvp
+```
+
+The addition and detector loops should cover 65,536 ordered input pairs and 8,191 streams, respectively. The FIFO and elastic tests cover directed cases plus 2,000 generated cycles each and reset/drain sequences. A failure calls fatal and exits rather than reporting success. The test does not model asynchronous signals, post-route timing or physical board behavior.
+
+**Recorded host simulation (December 2026):** Icarus Verilog 12.0, SystemVerilog mode, with warnings enabled, compiled the four modules and the testbench without warnings. Result: `PASS: 65536 additions; 8191 detector streams; 2018 FIFO cycles; 2008 elastic cycles`. Changing the saturation limit from 255 to 254 in a temporary negative-control copy produced a fatal saturation mismatch and exit status 1. The Python model independently passed all 8,191 short streams. No target synthesis, place-and-route, STA, CDC tool report or FPGA board test was conducted.
+
+### 11.6 Practical lab progression
+
+1. Implement/test the saturating adder for every input pair.
+2. Verify the L27 sequence detector with a direct string-matching reference, including reset.
+3. Add a single-clock elastic stage, check deferred acceptance under backpressure.
+4. Add FIFO, check order, count bounds, full/empty, simultaneous transfer and reset.
+5. Build a sample accumulator with explicit data and valid timing.
+6. Optional small board lab: synchronous mod-6 display, input synchronization and debouncing, reset/enable and pin/timing constraints.
+7. Later investigate UART or PWM extensions and compare evidence before and after synthesis.
+
+[Project P7](ESE_Core/Projects.md) is a planned learning project, not a claim of board completion. Save testbench, source, tool version, commands, waveform/evidence, expected vs actual, known limits and resource/timing results only when obtained.
 
 <a id="ld-practice"></a>
+<a id="s6"></a>
 
-## 附錄 A — 自我測驗與學習檢核
+## Appendix A — Problems and worked solutions
 
-以下皆為自行編寫的練習，先寫出假設與中間步驟，再展開答案。
+### A1. Representation and minimization
 
-### A1. 表示法與化簡
-
-1. `11010110` 分別解讀為 unsigned 與 8-bit two's complement，值是多少？如何 sign-extend 到 12 bits？
-2. 8-bit signed 的 `01111111 + 00000001` 有 carry-out 嗎？有 overflow 嗎？
-3. 化簡 $F=A'BC+ABC+AB'C$，並用因式分解說明。
-4. $F(A,B,C)=\Sigma m(0,2,4,6)$ 的最簡 SOP 是什麼？
-5. 以 even parity 保護資料 `1011001`，parity bit 是多少？兩個 bits 翻轉一定能發現嗎？
+1. Decode 11010110 as unsigned and eight-bit signed two's complement, then sign-extend to twelve bits.
+2. In eight-bit signed 01111111 + 00000001, is there carry-out or overflow?
+3. Simplify F=A'BC+ABC+AB'C by factoring.
+4. F(A,B,C)=Σm(0,2,4,6). Find minimal SOP.
+5. Even parity of 1011001: parity bit? Are two flipped bits always detected?
 
 <details>
-<summary>答案與推導</summary>
+<summary>Solutions</summary>
 
-1. Unsigned：128+64+16+4+2=214。Signed：214−256=−42。複製 sign bit：`111111010110`；其 12-bit unsigned 值 4054，4054−4096=−42。
-2. 結果 `10000000`，carry-out=0；127+1=128 超過 signed 上限 127，所以 overflow=1。符號位改變本身不是充分判準，必須結合操作數符號。
-3. 先合併前兩項成 BC，再得 $C(B+AB')=C(A+B)$。最後一步可用 $B+AB'=(B+A)(B+B')=A+B$ 證明。
-4. 四個 minterms 都是 C=0，A/B 任意，因此 F=C'。K-map 是四格群組。
-5. 資料有四個 1，parity=0。兩個不同 bits 翻轉會維持總 parity，不能保證發現；這包括資料與 parity bit 的組合。
+1. Unsigned 214; signed 214−256=−42. Twelve-bit 111111010110 represents 4054 unsigned and −42 signed.
+2. Low result 10000000, carry-out 0, signed overflow 1. 127+1 does not fit.
+3. First two terms BC; then C(B+AB')=C(A+B).
+4. All four minterms have C=0 and arbitrary A,B; F=C'.
+5. Four ones so parity=0. Two flipped bits leave parity unchanged, so not detected by even parity alone.
 
 </details>
 
-### A2. 電路與時序
+### A2. Circuits and timing
 
-6. 用 A/B 作為 4-to-1 MUX select，實現三輸入 majority function（至少兩個 1 才輸出 1）。D0–D3 各接什麼？
-7. $t_{CQ,max}=0.4$ ns、$t_{logic,max}=3.8$ ns、$t_{setup}=0.3$ ns，忽略 skew，最小週期與最高頻率為何？若 min clk-to-Q=0.08 ns、min logic=0.07 ns、hold=0.20 ns，hold 是否通過？
-8. 一個 synchronous mod-10 counter 最少需幾個 flip-flops？剩餘編碼如何處理？
-9. 24 MHz clock 下，每 1 ms 產生一個單週期 tick，需數多少 cycles、最少幾 bits？如果每個 tick 都 toggle output，其方波頻率是多少？
-10. 四位 ring counter 若誤進 0000，僅循環移位能恢復 one-hot 嗎？
+6. Three-input majority (at least two ones) using A,B as select for 4:1 MUX, find D0–D3.
+7. Max clock-to-Q 0.4 ns, max logic 3.8 ns, setup 0.3 ns. Period and max frequency, ignoring skew? Min clock-to-Q 0.08 ns, min logic 0.07 ns, hold 0.20 ns: pass?
+8. Synchronous mod-10 counter: FF count and unused codes?
+9. 24 MHz clock, 1-ms single-cycle tick: cycles and bits? Toggle output on each tick: frequency?
+10. If four-bit ring counter enters all-zero, can shift alone restore one-hot?
 
 <details>
-<summary>答案與推導</summary>
+<summary>Solutions</summary>
 
-6. AB=00 時不可能多數，D0=0；01、10 時由 C 決定，D1=D2=C；11 時已滿足，D3=1。
-7. 週期至少 0.4+3.8+0.3=4.5 ns，頻率至多約 222.22 MHz。Hold 路徑只有 0.15 ns，小於 0.20 ns，差 0.05 ns；降低 clock frequency 不能直接修好這個 hold 違規。
-8. $\lceil\log_2 10\rceil=4$。1010–1111 為未使用編碼；應明訂 reset／恢復規則，而不是假設永遠不會出現。若 enable=0 保持，恢復也可能要等 enable=1；規格須寫清楚。
-9. 24,000 cycles；counter 從 0 到 23,999，15 bits 足夠。Tick rate=1 kHz，但 toggle 方波需要兩次 tick 才一週，所以為 500 Hz。
-10. 不會；0000 移位後仍是 0000。需要 reset 到合法 one-hot 狀態，或額外的錯誤偵測／恢復邏輯。
+6. D0=0, D1=C, D2=C, D3=1.
+7. T≥4.5 ns, f≤222.22 MHz. Min path 0.15 ns, hold slack −0.05 ns. Lowering clock rate does not directly fix hold.
+8. Four FFs, 1010–1111 unused. Define reset and recovery, including whether enable affects recovery.
+9. 24,000 cycles; count 0..23999, 15 bits. Tick 1 kHz, toggle produces 500 Hz square wave.
+10. No. All zeros shift into all zeros; reset or explicit recovery needed.
 
 </details>
 
-### A3. 系統整合
+### A3. Systems
 
-11. L23 的 detector 輸入 `11011011`，哪幾個位置 hit=1？位置從 1 開始。
-12. 用 2K×8 chips 組成 8K×32，需幾顆？共多少 bytes？若按 word 定址，需要幾條 address bits？
-13. 將 16 個 unsigned 10-bit samples 精確相加，accumulator 至少幾 bits？
-14. 跨時脈傳送一筆 16-bit word，能否各 bit 加兩個 flip-flops 就保證 word 一致？
-15. Clock edge 前 a=0、b=1，執行 `a <= b; b <= a;` 後會怎樣？如果 reset 在 L27 匹配到 `101` 後被有效取樣，再輸入 `1`，應有 hit 嗎？
+11. L23 input 11011011, at which one-based positions does detection occur?
+12. Use 2K×8 chips to build 8K×32. How many chips, bytes and word-address bits?
+13. Minimum accumulator width to add sixteen unsigned ten-bit samples exactly?
+14. Can independently two-flop-synchronizing each of 16 word bits guarantee coherence?
+15. Before edge a=0,b=1, execute a<=b;b<=a. Result? If reset occurs after accepting 101 in L27, then accept 1, hit?
 
 <details>
-<summary>答案與推導</summary>
+<summary>Solutions</summary>
 
-11. 位置 5、8。對照連續四位：positions 2–5 與 5–8 都是 1011，且共用位置 5。
-12. Width：32/8=4 顆；depth：8K/2K=4 組；共 16 顆。容量 8192×4=32768 bytes=32 KiB；word address 為 13 bits，低 11 bits 給 chips，高 2 bits 選 bank。若系統採 byte addressing，完整 byte address 是 15 bits；不要混淆兩個介面。
-13. 最大值 16×1023=16368，$2^{13}<16369\le2^{14}$，所以 14 bits。
-14. 不能；各 bit 可能在不同 destination cycles 被接收，形成不曾存在的組合。依流量與協定選 handshake、asynchronous FIFO 等；Gray 適用於符合單步轉移等條件的編碼資料，不是通用 word synchronizer。
-15. Nonblocking assignments 使用 edge 時的舊值：更新後 a=1、b=0。L27 reset 將 state 清為 S0、hit 清為 0；後續單獨一個 1 不構成 1011，所以 hit=0。
+11. Hits at 5 and 8; matching suffixes occupy positions 2–5 and 5–8.
+12. Four chips per width, four banks; sixteen chips. 8192×4=32 KiB; thirteen word address bits, eleven low to individual chip, two bank bits. Byte address would need fifteen bits.
+13. Max=16×1023=16368, fourteen bits.
+14. No. Synchronization latency differs and word can be incoherent. Choose protocol and appropriate CDC mechanism.
+15. a=1,b=0. Reset clears state/hit; one isolated 1 afterward does not match 1011, so hit=0.
 
 </details>
 
-### A4. 學習完成檢核
+### A4. Programmable logic practice
 
-- [ ] 不看答案完成 signed／unsigned、carry／overflow 的比較。
-- [ ] 由真值表寫出 SOP/POS，解釋每個 K-map 群組消去哪些變數。
-- [ ] 由規格設計 MUX、adder、counter，列出所有有效與未使用狀態。
-- [ ] 能分別判斷 setup 與 hold，不只計算最高 clock frequency。
-- [ ] 能從輸入字串獨立驗證 FSM，不只重抄轉移表。
-- [ ] 能說明 synchronizer、debouncer、clock enable 分別解決什麼問題。
-- [ ] 清楚分辨數學模型檢查、RTL simulation、STA 與實機測試。
+16. valid=1, ready=0 for five successive cycles: how many accepted records?
+17. 100 MHz clock, tick every 1000 cycles; tick rate and output square-wave rate if toggling each tick?
+18. Does an RTL simulation with no X prove no metastability in silicon?
+19. A depth-eight FIFO initially has two entries; four cycles of no consumer and one producer record each. Remaining capacity?
+20. A pipeline latency=4 cycles and initiation interval=2 cycles. Ten accepted inputs at that interval, no stalls; last output after how many cycles from first input?
+21. A signed 16-bit Q-format integer with eight fractional bits represents −64. What real value? What would interpreting raw bits as unsigned do?
+22. Design an independent FIFO test with data A,B,C, a full stall, one pop, and then simultaneous push/pop. Which observations verify order?
+23. An “all paths meet timing” STA report omits an external input constraint. What evidence is missing?
+
+<details>
+<summary>Solutions</summary>
+
+16. Zero; preserve the pending payload.
+17. 100 kHz tick, 50 kHz square wave.
+18. No; standard RTL simulation is not an analog metastability model.
+19. Six stored, two entries remain if all eight usable and no pre-existing in-flight data.
+20. 4+9×2=22 cycles; steady-state input rate one per two cycles.
+21. −64/256=−0.25. Its 16-bit unsigned representation is 65472, incorrectly decoded as 255.75 if scaled unsigned.
+22. Record only accepted transfers, assert output data equals oldest reference queue item after each pop, hold output during stall; check count conservation and wrap. Define supported behavior at full.
+23. The arrival-time assumption and appropriate target I/O timing constraints are missing; unconstrained paths weaken the claim. Functional tests do not fill the STA gap.
+
+</details>
+
+### A5. Learning checklist
+
+- [ ] Decode signed/unsigned bit patterns and distinguish signed overflow/carry.
+- [ ] Write SOP and POS from a truth table and verify K-map groups.
+- [ ] Derive MUX, adder, comparator and counter behavior.
+- [ ] Trace latch versus flip-flop at edges and analyze setup and hold separately.
+- [ ] Validate FSM behavior against an independent sequence model.
+- [ ] Keep reset, enable, bit widths and metadata aligned in HDL.
+- [ ] Explain synchronization versus debounce and handshake versus asynchronous FIFO.
+- [ ] Verify every accepted record is accounted for or explicitly dropped under a stated policy.
+- [ ] Distinguish reference arithmetic, RTL simulation, synthesis, STA and hardware evidence.
 
 <a id="ld-sources"></a>
 
-## 附錄 B — 來源、教材原例與閱讀地圖
+## Appendix B — Sources and reading route
 
-### B1. 如何使用來源
+The examples L01–L28, L30, F1–F9 and appendix exercises are independently derived teaching examples, except the clearly identified Plantz Example 5-a context (independent D-FF solution). They are not presented as official paid textbook questions or answers. Public primary course materials and device documentation support the concepts. Some original supplemental reading links are retained; device and tool behavior must be checked against the actual platform/version.
 
-本文以課程原站、作者公開教材及器件供應商官方文件交叉查核。公式與例題另做推導；來源編號用於追溯概念，不代表該頁含有本文每一道自編題。工具文件的結論限於其平台與版本；不要直接移植成所有 ASIC／FPGA 的規則。
-
-**公開教材原例：** CH6.3 明確對應 Robert G. Plantz 教材 Chapter 5、Example 5-a 的 enabled modulo-4 counter；本文另以 D flip-flops 推導，不冒充原書 JK 解法或官方解答。L01–L28 與附錄 A 為自編。未取用付費教科書全文，也不虛構其頁碼、題號或解答。
-
-### B2. 參考資料對照表
-
-查閱日期：**2026-09-26**。以下連結為公開閱讀來源，不代表允許重新散布整份教材。
-
-| ID | 公開來源 | 本文查核重點 |
+| Stage | Read next | Practice |
 | --- | --- | --- |
-| R1 | [MIT 6.004 — Digital Abstraction](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c2/c2s1/) | 數位電壓範圍與 noise margins |
-| R2 | [Cornell CS 3410 — Gates and Logic](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/logic.html) | 邏輯閘、組合邏輯、加法器 |
-| R3 | [Robert G. Plantz — Introduction to Computer Organization, Chapter 5](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch5.html) | Latch／flip-flop；Example 5-a counter 原例 |
-| R4 | [Cornell CS 3410 — Numbers](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/numbers.html) | 位元權重、二補數與數值範圍 |
-| R5 | [Cornell CS 3410 — Floating Point](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/float.html) | 二進位小數與有限精度 |
-| R6 | [Marie Christiano — Gray Code Basics](https://www.allaboutcircuits.com/technical-articles/gray-code-basics/) | Binary-reflected Gray code 與相鄰值；本文不採用其泛化的錯誤偵測宣稱 |
-| R7 | [Robert G. Plantz — Chapter 4](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch4.html) | Boolean algebra 與邏輯等價 |
-| R8 | [All About Circuits — Karnaugh Maps, Truth Tables, and Boolean Expressions](https://www.allaboutcircuits.com/textbook/digital/chpt-8/karnaugh-maps-truth-tables-boolean-expressions/) | K-map 的相鄰與分組方法 |
-| R9 | [All About Circuits — Don't Care Cells](https://www.allaboutcircuits.com/textbook/digital/chpt-8/dont-care-cells-karnaugh-map/) | Don't-care 的選擇與合法輸入假設 |
-| R10 | [University of Illinois ECE 199 — Combinational Logic notes, §§2.1–2.8](https://courses.grainger.illinois.edu/ece199/fa2012/notes/ece199jl-notes-2.1-to-2.8.pdf) | 傳播延遲與 hazards |
-| R11 | [MIT 6.004 — Combinational Logic](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c4/c4s1/) | 規格、組合電路、MUX 與邏輯實作 |
-| R12 | [MIT 6.004 — Design Tradeoffs](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c8/c8s1/) | Latency、throughput 與資源權衡 |
-| R13 | [Cornell CS 3410 — State](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/state.html) | 暫存器與時序電路 |
-| R14 | [MIT 6.004 — Sequential Logic](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c5/c5s1/) | Clock、setup、hold 與狀態儲存 |
-| R15 | [AMD UG949 — Synchronous Reset vs. Asynchronous Reset, 2023.2](https://docs.amd.com/r/2023.2-English/ug949-vivado-design-methodology/Synchronous-Reset-vs.-Asynchronous-Reset) | Reset 的 recovery/removal 與解除同步 |
-| R16 | All About Circuits — [Introduction to Shift Registers](https://www.allaboutcircuits.com/textbook/digital/chpt-12/introduction-to-shift-registers/)、[Ring Counters](https://www.allaboutcircuits.com/textbook/digital/chpt-12/ring-counters/) | Shift register、ring 與 Johnson counter |
-| R17 | [All About Circuits — Asynchronous Counters](https://www.allaboutcircuits.com/textbook/digital/chpt-11/asynchronous-counters/) | Ripple counter 的不同級更新時間 |
-| R18 | [All About Circuits — Synchronous Counters](https://www.allaboutcircuits.com/textbook/digital/chpt-11/synchronous-counters/) | 同步計數與 toggle 條件 |
-| R19 | [MIT 6.004 — Finite State Machines](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c6/c6s1/) | 狀態、轉移、輸出與設計流程 |
-| R20 | [All About Circuits — Finite-state Machines](https://www.allaboutcircuits.com/textbook/digital/chpt-11/finite-state-machines/) | FSM 由規格到電路的練習方向 |
-| R21 | [Dive Into Systems — §11.2 Storage Devices](https://diveintosystems.org/book/C11-MemHierarchy/devices.html) | SRAM／DRAM 的儲存方式與 refresh |
-| R22 | AMD UG901, 2023.2 — [Always Procedures](https://docs.amd.com/r/2023.2-English/ug901-vivado-synthesis/Always-Procedures)、[RAM HDL Coding Guidelines](https://docs.amd.com/r/2023.2-English/ug901-vivado-synthesis/RAM-HDL-Coding-Guidelines) | HDL processes、記憶體推導限制 |
-| R23 | [Altera／Intel Quartus Prime — Metastability Analysis, Standard Edition 18.1](https://docs.altera.com/r/docs/683323/18.1/intel-quartus-prime-standard-edition-user-guide-design-recommendations/metastability-analysis-in-the-intel-quartus-prime-software) | Synchronizer 與 MTBF 的工程意義 |
-| R24 | [AMD — XPM_CDC_ARRAY_SINGLE](https://docs.amd.com/r/en-US/pg382-xpm-cdc-generator/XPM_CDC_ARRAY_SINGLE) | Independent bits 與相關多位元資料的界線 |
-| R25 | [Texas Instruments — Debounce a Switch, SCEA094](https://www.ti.com/document-viewer/lit/html/SCEA094) | 機械開關彈跳與誤觸發 |
-| R26 | [AMD UG949 — Use Clock Enable Pins of Dedicated Clock Buffers](https://docs.amd.com/r/en-US/ug949-vivado-design-methodology/Use-Clock-Enable-Pins-of-Dedicated-Clock-Buffers) | Clock gating 使用專用 clock resources |
+| CH0–2 | Cornell Gates/Numbers; MIT Digital Abstraction | Rebuild truth tables |
+| CH3–4 | MIT Combinational Logic; K-map supplementary reading | Test every small input combination |
+| CH5–6 | MIT Sequential Logic; Plantz Ch. 5 | Mark sampling edges, check timing |
+| CH7–8 | MIT FSM; public architecture books | Derive controller/data relationship |
+| CH9–11 | Vendor RTL and CDC documentation; simulator manual | Write testbench before board integration |
 
-### B3. 由淺入深的公開課程路線
+MIT OCW [tutorial exercises with solutions](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/pages/tutorial-problems/) provide additional independent practice. 2009 and 2017 course sequences differ; match topics instead of assuming identical problem numbers.
 
-| 階段 | 本文 | 接著閱讀／操作 |
+| ID | Source | Reading purpose |
 | --- | --- | --- |
-| 第一次學邏輯 | CH0–CH2 | Cornell Gates/Numbers；逐列重建 truth tables |
-| 組合電路設計 | CH3–CH4 | MIT Combinational Logic；AAC K-map；以全部輸入驗證小型電路 |
-| 循序電路 | CH5–CH6 | MIT Sequential Logic；Plantz Chapter 5；手算每個 edge |
-| 控制器 | CH7–CH8 | MIT FSM；把 sample-valid 納入 controller 規格 |
-| 工程實作 | CH9 | 官方 HDL／CDC 文件；完成 testbench 後再讀 synthesis 與 timing reports |
+| R1 | [MIT 6.004 — Digital Abstraction](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c2/c2s1/) | Digital abstraction and noise margins |
+| R2 | [Cornell CS 3410 — Gates and Logic](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/logic.html) | Gates and adders |
+| R3 | [Robert G. Plantz — Introduction to Computer Organization, Chapter 5](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch5.html) | Latches, FFs and enabled counter |
+| R4 | [Cornell CS 3410 — Numbers](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/numbers.html) | Numeric representations |
+| R5 | [Cornell CS 3410 — Floating Point](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/float.html) | Floating-point and binary fractions |
+| R6 | [Marie Christiano — Gray Code Basics](https://www.allaboutcircuits.com/technical-articles/gray-code-basics/) | Reflected Gray encoding (supplemental) |
+| R7 | [Robert G. Plantz — Chapter 4](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch4.html) | Boolean algebra |
+| R8 | [All About Circuits — Karnaugh Maps, Truth Tables, and Boolean Expressions](https://www.allaboutcircuits.com/textbook/digital/chpt-8/karnaugh-maps-truth-tables-boolean-expressions/) | K-map grouping (supplemental) |
+| R9 | [All About Circuits — Don't Care Cells](https://www.allaboutcircuits.com/textbook/digital/chpt-8/dont-care-cells-karnaugh-map/) | Don't-care specification (supplemental) |
+| R10 | [University of Illinois ECE 199 — Combinational Logic notes, §§2.1–2.8](https://courses.grainger.illinois.edu/ece199/fa2012/notes/ece199jl-notes-2.1-to-2.8.pdf) | Propagation delay and hazards |
+| R11 | [MIT 6.004 — Combinational Logic](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c4/c4s1/) | Combinational design |
+| R12 | [MIT 6.004 — Design Tradeoffs](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c8/c8s1/) | Latency, throughput and tradeoffs |
+| R13 | [Cornell CS 3410 — State](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/state.html) | Storage and registers |
+| R14 | [MIT 6.004 — Sequential Logic](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c5/c5s1/) | Sequential timing |
+| R15 | [AMD UG949 — Synchronous Reset vs. Asynchronous Reset, 2023.2](https://docs.amd.com/r/2023.2-English/ug949-vivado-design-methodology/Synchronous-Reset-vs.-Asynchronous-Reset) | Reset synchronization |
+| R16 | [Introduction to Shift Registers](https://www.allaboutcircuits.com/textbook/digital/chpt-12/introduction-to-shift-registers/); [Ring Counters](https://www.allaboutcircuits.com/textbook/digital/chpt-12/ring-counters/) | Shift, ring and Johnson counters (supplemental) |
+| R17 | [All About Circuits — Asynchronous Counters](https://www.allaboutcircuits.com/textbook/digital/chpt-11/asynchronous-counters/) | Ripple counters (supplemental) |
+| R18 | [All About Circuits — Synchronous Counters](https://www.allaboutcircuits.com/textbook/digital/chpt-11/synchronous-counters/) | Synchronous counters (supplemental) |
+| R19 | [MIT 6.004 — Finite State Machines](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c6/c6s1/) | Finite-state machines |
+| R20 | [All About Circuits — Finite-state Machines](https://www.allaboutcircuits.com/textbook/digital/chpt-11/finite-state-machines/) | FSM practice (supplemental) |
+| R21 | [Dive Into Systems — §11.2 Storage Devices](https://diveintosystems.org/book/C11-MemHierarchy/devices.html) | SRAM and DRAM |
+| R22 | [Always Procedures](https://docs.amd.com/r/2023.2-English/ug901-vivado-synthesis/Always-Procedures); [RAM HDL Coding Guidelines](https://docs.amd.com/r/2023.2-English/ug901-vivado-synthesis/RAM-HDL-Coding-Guidelines) | RTL and RAM inference |
+| R23 | [Altera／Intel Quartus Prime — Metastability Analysis, Standard Edition 18.1](https://docs.altera.com/r/docs/683323/18.1/intel-quartus-prime-standard-edition-user-guide-design-recommendations/metastability-analysis-in-the-intel-quartus-prime-software) | Metastability and MTBF |
+| R24 | [AMD — XPM_CDC_ARRAY_SINGLE](https://docs.amd.com/r/en-US/pg382-xpm-cdc-generator/XPM_CDC_ARRAY_SINGLE) | Independent versus coherent bits |
+| R25 | [Texas Instruments — Debounce a Switch, SCEA094](https://www.ti.com/document-viewer/lit/html/SCEA094) | Switch debouncing |
+| R26 | [AMD UG949 — Use Clock Enable Pins of Dedicated Clock Buffers](https://docs.amd.com/r/en-US/ug949-vivado-design-methodology/Use-Clock-Enable-Pins-of-Dedicated-Clock-Buffers) | Dedicated clock enable |
+| F1 | [ECEN5863](https://sites.google.com/colorado.edu/ecen5863) | Historical course context; verify current syllabus |
+| F2 | [AMD UG901 Always Procedures](https://docs.amd.com/r/2023.2-English/ug901-vivado-synthesis/Always-Procedures) | Synthesis procedures |
+| F3 | [AMD UG949 CDC](https://docs.amd.com/r/en-US/ug949-vivado-design-methodology/Clock-Domain-Crossing) | CDC methodology |
+| F4 | [Verilator installation](https://verilator.org/guide/latest/install.html) | Mac simulation installation |
+| F5 | [Plantz Chapter5](https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch5.html) | Public textbook example |
 
-更多有公開解答的練習可見 [MIT 6.004 Spring 2009 — Tutorial Problems](https://ocw.mit.edu/courses/6-004-computation-structures-spring-2009/pages/tutorial-problems/)。2009 與 2017 課程順序不完全相同，請按主題對照，不把兩年的題號當成相同。
-
-**本次驗證界線：** Python 檢查程式用來實際驗證 L10/L11 的化簡、L23 的轉移方程式及長度 0–12 的全部輸入序列；數值、真值表與 counter 週期另行重算。HDL 範例尚未執行 RTL simulation、synthesis、STA 或板級測試。後續若完成，應補上工具版本、測試向量、時序約束與結果。
+For ready/valid behavior, also consult the [Arm AMBA AXI and ACE protocol specification](https://developer.arm.com/documentation/ihi0022/latest/). The teaching interface is intentionally not a full AXI design. Official FPGA CDC and timing documentation should be interpreted for the exact device family.

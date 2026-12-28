@@ -1,117 +1,149 @@
-# Data Structures｜資料結構：從資料排列到演算法成本
+# Data Structures and Algorithms for Embedded Systems
+
+**From choosing a data representation to bounded-memory, testable algorithms**
+
+[Computing foundations and C/C++](C_Programming_and_Debugging.md) · [Study roadmap](README.md)
 
 > [!NOTE]
-> 本篇先建立概念，再看小型 Python 範例，最後進入樹、圖與進階路線。無需先熟悉 C++ 指標語法。所有數值與程式範例均為自編；指定的公開教材例題另列於文末。
+> Begin with small diagrams and Python as an executable model. Then implement the important structures in C, where ownership, bounds, capacity and integer types become visible. This independent workbook uses original worked examples unless a public source is identified.
 
-[共通基礎](Foundations.md) · [學習總覽](README.md)
+## 1. Data, operations, and abstract data types
 
-## 1. 資料結構、演算法與 ADT
+Data is the information a program manipulates. A data structure organizes that information and its relationships. An algorithm is a sequence of steps that transforms or queries information. The **abstract data type (ADT)** describes allowed operations; the implementation describes how they work. A stack, for example, may be implemented with a fixed array or a linked list.
 
-**資料 data** 是程式操作的內容；**資料結構 data structure** 是組織資料與其關係的方法；**演算法 algorithm** 是完成操作的步驟。相同資料可以用不同結構保存，操作成本因此不同。
-
-**抽象資料型別 ADT** 描述「可以做什麼」，實作描述「怎麼做到」。例如 stack 要支援 push、pop、看頂端；底層可以用陣列或鏈結串列。選結構前先列出常做的操作：依編號讀取、搜尋名字、插入、刪除、取最小值，還是走訪關係？
-
-| 名詞 | 意義 | 例子 |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| Element 元素 | 結構中的一筆項目 | 一位聯絡人 |
-| Index 索引 | 元素所在的位置編號 | 第 0、1、2 個 |
-| Key 鍵 | 用來識別或比較項目的值 | 學號 |
-| Value 值 | 與 key 關聯的內容 | 姓名與電話 |
-| Node 節點 | 保存資料與連接資訊的單位 | 鏈結串列節點 |
-| Pointer / reference | 用來參照另一個物件的值 | next 指向下一個節點 |
-| Invariant 不變量 | 每次合法操作前後都應成立的規則 | queue 的長度不得為負 |
+| Element | An item in a structure | A sensor sample |
+| Index | Position | Sample at index 0 |
+| Key | Identity or comparison value | Sensor ID |
+| Value | Content associated with a key | Latest reading |
+| Node | Data and connections | Linked-list item |
+| Pointer/reference | Identifies another object | Next node |
+| Invariant | Required property after every valid operation | Count cannot exceed capacity |
 
-> [!IMPORTANT]
-> 「操作快」要指定哪個操作、資料量與前提。陣列很適合依索引讀取，卻不代表在未排序陣列裡搜尋名字也只要一步。
+Choose the structure by listing common operations, their frequency, the maximum input size, and resource limits. Fast index access does not imply fast search by an arbitrary key.
 
-## 2. 複雜度：資料變多時，成本如何成長？
+## 2. Complexity and resource bounds
 
-令 n 為元素數量。時間複雜度研究操作次數隨 n 的成長，空間複雜度研究額外空間的成長。**Big O** 給漸近上界；**Θ** 表示同時有相應上下界的成長階。它們不直接給出實測秒數。
+Let n be the number of items. Time complexity analyzes how work grows with n; space complexity analyzes memory use. Big O expresses an asymptotic upper bound; Theta expresses asymptotically matching lower and upper bounds. Neither is the actual runtime in seconds.
 
-| 成長階 | n=8 的尺度 | n=1024 的尺度 | 典型用途與前提 |
-| --- | --- | --- | --- |
-| O(1) | 常數 | 常數 | 陣列依有效索引讀值 |
-| O(log n) | log₂8=3 | log₂1024=10 | 已排序隨機存取陣列的二分搜尋 |
-| O(n) | 8 | 1024 | 掃描所有元素 |
-| O(n log n) | 24 | 10240 | 常見有效比較排序 |
-| O(n²) | 64 | 1048576 | 兩層各走 n 次的迴圈 |
+| Growth | n=8 | n=1024 | Example under stated assumptions |
+| --- | ---: | ---: | --- |
+| O(1) | constant | constant | Valid array index |
+| O(log n) | 3 | 10 | Binary search in sorted random-access data |
+| O(n) | 8 | 1024 | Scan all samples |
+| O(n log n) | 24 | 10240 | Merge sorting |
+| O(n²) | 64 | 1048576 | All pair comparisons |
 
-表中數字是成長尺度，不是精確比較次數。**Worst case 最壞情況**關心最昂貴輸入；**average case 平均情況**需要輸入分布假設；**amortized 攤銷**把一串操作的總成本平均到每次，不需要隨機輸入假設。
+These numbers are growth scales, not exact operation counts. Worst-case analysis bounds the most expensive legal input. Average-case analysis assumes a distribution. Amortized analysis divides a sequence's total cost across operations without requiring a random distribution.
 
-> [!WARNING]
-> O(1) 仍可能花很多常數步驟。Quick sort 平均常為 O(n log n)，最壞可為 O(n²)；它不是二分搜尋的 O(log n)。
+**D1:** n iterations with three constant actions each perform 3n operations: Theta(n). Two nested n-length loops perform n². Two sequential n-length loops perform 2n.
 
-**例 D1：** 一個迴圈做 n 次，內層每次做固定 3 次，總共 3n，為 Θ(n)。如果內層也做 n 次，總共 n²，為 Θ(n²)。若先做 n 次再做 n 次，是 2n 而不是 n²。
+**Extended example.** Doubling array capacity from 1 to 2, 4, 8 and 16 copies at most 1+2+4+8=15 previous items over the first 16 append operations, but the resize that copies 8 items is expensive on its own. The amortized cost is constant; the individual resize is not. This matters in systems with deadlines. A static bounded queue guarantees no allocation during normal pushes at the cost of fixed memory usage.
 
-## 3. 陣列與鏈結串列
+A low asymptotic cost does not prove deadline compliance: cache misses, memory layout, branches, allocation and synchronization have real costs. Benchmark representative and adversarial inputs on the intended target. Use a worst-case execution model where timing guarantees matter.
 
-**Array 陣列**把元素依規則排列，可由起始位置與索引算出位置。**Dynamic array 動態陣列**需要時配置更大區域並搬移資料，不是每次插入都恰好擴一格。**Linked list 鏈結串列**用節點間的連接保存順序。
-
-| 操作 | 動態陣列 | 單向鏈結串列 |
-| --- | --- | --- |
-| 依索引讀第 i 筆 | O(1) | O(n) 最壞，須循連結 |
-| 未排序搜尋 key | O(n) | O(n) |
-| 中間插入且保持順序 | O(n)，搬移後面元素 | 已知前驅節點時 O(1)；找位置另計 |
-| 尾端追加 | 攤銷 O(1)，個別擴容 O(n) | 有 tail 指標時 O(1) |
-| 空間特性 | 可能保留未使用容量 | 每節點另有連結與配置成本 |
+## 3. Arrays, dynamic arrays and linked lists
 
 ```mermaid
 flowchart TD
- A[連續陣列] --> B[索引直接定位]
- A --> C[中間插入需搬移]
- D[鏈結串列] --> E[節點保存 next]
- E --> F[沿連結逐一尋找]
- E --> G[已知前驅可改連結]
+  A["Contiguous array"] --> B["Direct indexed access"]
+  A --> C["Middle insertion moves items"]
+  D["Linked list"] --> E["Each node stores a link"]
+  E --> F["Find a position by traversal"]
+  E --> G["Relink at a known predecessor"]
+  classDef arrayBranch fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  classDef listBranch fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B,C arrayBranch;
+  class D,E,F,G listBranch;
 ```
 
-**例 D2：** `[10,20,30,40]` 在索引 1 插入 15，須把 20、30、40 往後移。若鏈結串列已持有 10 的節點，新節點先連向 20，再讓 10 連向新節點。若只知道「在 30 前」，仍須先找到前驅。
+| Operation | Dynamic array | Singly linked list |
+| --- | --- | --- |
+| Read index i | O(1) | O(n) worst case |
+| Search unsorted key | O(n) | O(n) |
+| Insert in middle in order | O(n) | O(1) given predecessor; search extra |
+| Append | Amortized O(1); resize O(n) | O(1) with tail pointer |
+| Memory | May reserve extra capacity | Per-node link and allocation overhead |
+
+**D2:** Insert 15 at index one of [10,20,30,40]. Move 40,30,20 one slot right and write 15. In a linked list, with a pointer to the 10 node already available, connect new node to 20 then reconnect 10 to new node. If only the target value 30 is known, locating its predecessor still takes work.
 
 ```python
 values = [10, 20, 30]
-values.append(40)        # 尾端追加
-values.insert(1, 15)     # 保持順序的中間插入
+values.append(40)
+values.insert(1, 15)
 assert values == [10, 15, 20, 30, 40]
 assert values[2] == 20
 ```
 
-> [!TIP]
-> 日常播放清單可以用來理解順序，但選實作時還要看「跳到第幾首」和「編輯順序」哪個更頻繁。不要只因畫起來像鏈，就認定鏈結串列一定較好。
+Python lists are dynamic containers, not C arrays. C arrays do not automatically expand. Linked-list nodes on a heap may have worse locality than contiguous arrays. On a resource-constrained target, consider fixed pools, arrays of indices, or a bounded data structure before using unbounded allocation. An array of record structs (AoS) may be convenient for reading whole records; separate arrays (SoA) may suit processing one field over many records. Measure rather than assume.
 
-## 4. Stack、queue 與 deque
+### C insertion exercise
 
-**Stack 堆疊**後進先出 LIFO：像把盤子疊起來再從上面取。**Queue 佇列**先進先出 FIFO：像排隊。**Deque 雙端佇列**可在兩端加入與移除。這些是操作規則，不指定唯一底層實作。
+Given a capacity-five integer array holding four elements, insert a value at any index from zero to count inclusive while preserving order. Specify what happens when full, count is invalid, or insertion index exceeds count. Move items from the back toward the insertion point to prevent overwriting unread values.
 
-| 結構 | 主要操作 | 生活與電腦應用 |
+<details><summary>Solution reasoning</summary>
+
+Validate capacity, count and index before mutation. Starting at i=count, while i>index assign array[i]=array[i-1], then decrement i. Store value at index and increment count. The worst case moves count old items; appending moves none.
+
+</details>
+
+## 4. Stack, queue and deque
+
+A stack is last-in, first-out (LIFO), like a pile of plates. A queue is first-in, first-out (FIFO), like people waiting in line. A deque supports addition and removal at either side. These are interface rules, not a compulsory implementation.
+
+| Structure | Operations | Common application |
 | --- | --- | --- |
-| Stack | push 加入、pop 取頂端 | 復原操作、函式呼叫、DFS |
-| Queue | enqueue 加入、dequeue 取前端 | 工作排隊、BFS、資料緩衝 |
-| Deque | 兩端加入和移除 | 滑動視窗、雙向工作佇列 |
+| Stack | push, pop, peek | Undo, call frames, DFS |
+| Queue | enqueue, dequeue | Work pending, BFS, device input |
+| Deque | push/pop at both sides | Sliding-window maximum, bidirectional work queue |
+| Priority queue | insert, peek/remove best priority | Scheduler or graph algorithm |
 
 ```python
 from collections import deque
 stack = []
-stack.append("A"); stack.append("B")
+stack.append("A")
+stack.append("B")
 assert stack.pop() == "B"
 queue = deque(["A", "B"])
 assert queue.popleft() == "A"
 ```
 
-Python list 的 `pop(0)` 要移動後面元素，為 O(n)；不能因為叫做「出隊」就自動當 O(1)。`deque` 適合兩端操作。固定容量 ring buffer（環狀緩衝）則讓索引繞回開頭，必須定義滿與空的判斷，常見於通訊接收。
+A Python list pop(0) shifts the remaining objects, so it is O(n). A deque is designed for operations at its ends. An embedded ring buffer wraps a physical index without moving all remaining data. Define full and empty conditions before coding.
 
-**例 D3：** push 1、push 2、pop、push 3、pop 的兩次輸出是 2、3；相同加入順序改用 queue 的取出結果是 1、2。
+**D3:** Insert 1, insert 2, remove, insert 3, remove. A stack returns 2 and 3. A queue returns 1 and 2.
 
-## 5. Hash table：用 key 尋找資料
+### FIFO with one reserved slot
 
-**Hash function 雜湊函數**把 key 映射到整數，再對應某個 bucket（桶）。不同 key 可能到同一桶，稱 collision（碰撞）。Hash 不保證每個 key 都有不同結果，也不是加密的同義詞。
+A common single-threaded ring uses head as the next write index and tail as the next read index. In a physical array of N elements, empty means head == tail. Full means (head+1)%N == tail. This convention deliberately reserves one slot, so usable capacity is N-1. Other designs track a count or an additional state and can use all N slots.
 
-| 方法 | 如何處理碰撞 | 要注意 |
+```mermaid
+flowchart LR
+  A["Index 0"] --> B["Index 1"]
+  B --> C["Index 2"]
+  C --> D["Index 3"]
+  D --> A
+  T["Tail: next read"] --> B
+  H["Head: next write"] --> D
+  classDef occupiedCell fill:#DBEAFE,stroke:#2563EB,color:#10223D;
+  class B,C occupiedCell;
+```
+
+For N=4 and tail=1, head=3, two elements occupy indices 1 and 2. One more insert at index 3 moves head to 0 and makes the queue full. The reference [firmware_core.c](ESE_Core/examples/firmware_core.c) illustrates this convention with eight physical slots and seven usable slots. It is single-threaded. For interrupt/task use, establish producer/consumer ownership and synchronization explicitly.
+
+## 5. Hash tables
+
+A hash function maps a key to a number used to select a bucket. Different keys can map to the same bucket; this is a collision. A hash function is not necessarily cryptographic encryption or even intended to resist adversarial inputs.
+
+| Collision method | Mechanism | Concern |
 | --- | --- | --- |
-| Chaining 鏈結法 | 同一桶保存多個項目 | 桶太長會拖慢搜尋 |
-| Open addressing 開放定址 | 按規則找其他槽位 | 刪除、探查與負載因子需配合 |
+| Chaining | Store multiple entries per bucket | Long chains cost more |
+| Open addressing | Probe alternative slots | Load factor, probing, deletion |
+| Fixed direct table | Key directly selects slot | Feasible only for a small known key space |
 
-**Load factor 負載因子** α=n/m，其中 n 是項目數，m 是桶／槽位數。期望 O(1) 查找需要適當雜湊、負載與實作假設；最壞仍可 O(n)。擴容通常要重新安排項目。
+Load factor alpha=n/m, where n is entries and m is buckets or slots. Expected O(1) lookup requires appropriate hashing, load and design assumptions; worst case can be O(n). Rebuilding a table can be costly and may allocate memory.
 
-**例 D4：** 示範函數 h(k)=k mod 5。12、7、22 都到桶 2，明確展示碰撞。要找 22，不能只找到桶就宣稱成功，還要比較 key。
+**D4:** h(k)=k mod 5. Keys 12,7,22 map to bucket 2. Finding the bucket is not enough: compare the full key. A linear probe with no deletions inserts at slots 2,3,4 respectively. Searching for 22 starts at 2 and must inspect all three positions. Removing key 7 by marking slot 3 as never used could make an unsuccessful lookup stop prematurely; a tombstone or other correct deletion scheme is needed.
 
 ```python
 phone = {"Amy": "123", "Bo": "456"}
@@ -120,61 +152,64 @@ assert phone.get("Amy") == "789"
 assert phone.get("Unknown") is None
 ```
 
-> [!NOTE]
-> 聯絡人查詢、快取索引和編譯器的符號表都可以使用 map。若要按 key 排序或做範圍查詢，平衡搜尋樹可能更適合。
+Hash maps suit caches, registries, and symbol tables. If you need ordered ranges, a balanced search tree may be more suitable. For only eight known sensor IDs, a direct indexed table may offer simpler and more predictable behavior.
 
-## 6. Tree：階層、搜尋與優先順序
+## 6. Trees and priorities
 
-Tree（樹）由節點和邊組成；本篇採有根樹。Root 是根，parent 是父節點，child 是子節點，leaf 是沒有子節點的葉。Depth 是離根的邊數，height 是到最深葉的邊數（有些教材採節點數，必須先統一定義）。
+A rooted tree has a root, parents, children, and leaves. Depth is the number of edges from root to node. Height is the maximum number of downward edges (some books use number of nodes; define your convention).
 
-**Binary tree 二元樹**每節點至多兩個子節點。**BST 二元搜尋樹**再加排序規則：此處假設 key 不重複，左子樹都小於節點、右子樹都大於節點。
+A binary tree has no more than two children per node. In a binary search tree (BST) with unique keys, all keys in a left subtree are smaller and all keys in a right subtree are larger.
 
 ```mermaid
 flowchart TD
- A[8] --> B[3]
- A --> C[10]
- B --> D[1]
- B --> E[6]
- C --> F[14]
+  A["8"] --> B["3"]
+  A --> C["10"]
+  B --> D["1"]
+  B --> E["6"]
+  C --> F["14"]
+  classDef searchPath fill:#DCFCE7,stroke:#15803D,color:#143B24;
+  class A,B,E searchPath;
 ```
 
-**例 D5：** 找 6：比較 8，往左；比較 3，往右；找到 6。若依 1、2、3、4 插入普通 BST，可能變成長鏈，搜尋退化 O(n)。平衡樹如 AVL、red-black tree 維持高度 O(log n)，以額外調整換取最壞操作保證。
+**D5:** Search for 6: compare with 8, go left to 3, go right to 6. Inserting 1,2,3,4 into an ordinary BST may produce a chain and O(n) search. AVL and red-black trees maintain logarithmic height by additional bookkeeping and balancing.
 
-### 6.1 遞迴與走訪
+### Recursion and traversal
 
-**Recursion 遞迴**是函式以更小的問題呼叫自己，必須有停止條件。例如計算樹大小：空樹大小 0；非空樹大小為 1 + 左子樹大小 + 右子樹大小。呼叫太深會耗盡呼叫堆疊。
+A recursive function solves a smaller version of the same problem. Define a base case and show termination. Tree size is zero for an empty tree and 1 + size(left) + size(right) otherwise. Deep recursion uses stack space; a bounded iterative implementation may be necessary on an MCU.
 
-| 走訪 | 規則 | 上圖輸出 |
+| Traversal | Rule | Diagram output |
 | --- | --- | --- |
-| Preorder 前序 | 根、左、右 | 8,3,1,6,10,14 |
-| Inorder 中序 | 左、根、右 | 1,3,6,8,10,14 |
-| Postorder 後序 | 左、右、根 | 1,6,3,14,10,8 |
-| Level order 層序 | 逐層，常用 queue | 8,3,10,1,6,14 |
+| Preorder | Root, left, right | 8,3,1,6,10,14 |
+| Inorder | Left, root, right | 1,3,6,8,10,14 |
+| Postorder | Left, right, root | 1,6,3,14,10,8 |
+| Level order | Visit by depth using a queue | 8,3,10,1,6,14 |
 
-BST 的中序結果依 key 排序；普通二元樹不保證。
+Inorder traversal of a BST visits keys in sorted order. This is not guaranteed for an arbitrary binary tree.
 
-### 6.2 Heap 不是 BST
+### Binary heaps
 
-**Binary heap 二元堆**是一種完全二元樹形狀的優先佇列實作。Min-heap 保證父節點不大於子節點，因此根是最小值；兄弟與不同子樹不必全排序。通常以陣列保存：0-based 索引 i 的子節點為 2i+1、2i+2。
+A binary min-heap is a complete binary tree with each parent no greater than its children. The root provides the minimum. Siblings and subtrees are not necessarily globally ordered. For zero-based array index i, children are 2i+1 and 2i+2 when present; a non-root parent is floor((i-1)/2).
 
-| 操作 | Binary min-heap |
+| Operation | Binary min-heap |
 | --- | --- |
-| 看最小值 | O(1) |
-| 插入、移除最小值 | O(log n) |
-| 任意 key 搜尋 | 一般 O(n) |
-| 由 n 個元素 bottom-up 建堆 | O(n) |
+| Peek minimum | O(1) |
+| Insert/remove minimum | O(log n) |
+| Search arbitrary key | O(n) in general |
+| Bottom-up construction | O(n) |
 
-應用包括優先工作排程和 Dijkstra 的待處理項目。不要和動態記憶體配置的 heap 混淆。
+A heap data structure is unrelated to the memory-allocation heap.
 
-## 7. Searching 與 sorting
+**Worked heap trace.** In heap array [2,5,7,9], insert 1 at index four. Compare with parent index 1 (5), swap; compare with parent index 0 (2), swap. The resulting heap [1,2,7,9,5] meets the parent ordering rule.
 
-Linear search 線性搜尋逐項比較，無需排序。Binary search 二分搜尋利用已排序資料，每次排除不可能的半邊。以下以半開區間 `[lo,hi)` 表示仍可能包含答案的索引；hi 本身不包含。
+## 7. Searching and sorting
+
+Linear search scans every element until a match. Binary search eliminates half of a sorted random-access search space on each iteration. The interval [lo,hi) includes lo and excludes hi.
 
 ```python
 def binary_search(a, target):
     lo, hi = 0, len(a)
     while lo < hi:
-        mid = (lo + hi) // 2
+        mid = lo + (hi - lo) // 2
         if a[mid] < target:
             lo = mid + 1
         else:
@@ -184,42 +219,55 @@ def binary_search(a, target):
 assert binary_search([2, 5, 9, 12, 17], 12) == 3
 assert binary_search([], 12) == -1
 assert binary_search([2, 5, 9], 7) == -1
+assert binary_search([1, 1, 1], 1) == 0
 ```
 
-**例 D6：** 找 12。初始 `[0,5)`，mid=2，值9太小，所以 lo=3；`[3,5)` mid=4，值17夠大，hi=4；`[3,4)` mid=3，值12，hi=3。區間縮到 lo=hi=3，再確認值相等。
+**D6:** Search 12 in [2,5,9,12,17]. Start [0,5), mid=2, value 9; set lo=3. In [3,5), mid=4, value 17; set hi=4. In [3,4), mid=3, value 12; set hi=3. The interval is empty; confirm a[3]==12. This implementation returns the first matching index because it finds a lower bound; it requires sorted input.
 
-排序會讓後續搜尋容易，但它本身有成本；只查一次的小資料未必值得先排序。**Stable 穩定排序**保留相同 key 項目的原相對順序；不是指速度穩定。
-
-| 演算法 | 核心想法 | 時間 | 常見性質 |
-| --- | --- | --- | --- |
-| Insertion sort | 把新項目插入已排序前綴 | 最壞 O(n²)，已排序 O(n) | 可穩定、適合小型或近排序資料 |
-| Merge sort | 分半排序再合併 | O(n log n) | 陣列版本通常需 O(n) 額外空間，可穩定 |
-| Quick sort | 依 pivot 分區再遞迴 | 期望 O(n log n)，最壞 O(n²) | 隨機化可改善期望；常見版本不穩定 |
-| Heap sort | 建堆後反覆取極值 | O(n log n) | 常見原地版本不穩定 |
-
-**例 D7：** merge `[2,7]` 與 `[3,5]`，比較開頭：先2，再3，再5，最後7。每次只要比較兩邊目前最小的未取元素，因此一次合併為線性成本。完整排序每層合計 O(n)，層數 O(log n)。
-
-## 8. Graph：不只有階層，還有一般關係
-
-Graph（圖）包含 vertex（頂點）與 edge（邊）。有向邊有方向；無向邊可雙向。Weighted graph 的邊帶權重，例如距離或時間。樹是一種特殊結構；一般圖可能有環 cycle，走訪必須避免重複。
-
-| 表示法 | 儲存方式 | 典型空間與特點 |
+| Sort | Main idea | Cost and properties |
 | --- | --- | --- |
-| Adjacency list 鄰接串列 | 每頂點列出鄰居 | O(V+E)，適合稀疏圖 |
-| Adjacency matrix 鄰接矩陣 | V×V 格子表示是否有邊 | O(V²)，查兩點間有無邊直接 |
+| Insertion | Insert next item into ordered prefix | Worst O(n²), best O(n), can be stable |
+| Merge | Sort halves then merge | O(n log n), commonly O(n) extra array space, can be stable |
+| Quick | Partition around pivot then recurse | Expected O(n log n) with suitable randomization; worst O(n²); typical versions unstable |
+| Heap | Build heap, remove extremes | O(n log n), typical in-place version unstable |
 
-BFS（廣度優先）以 queue 逐層展開；DFS（深度優先）先深入一條路，再返回探索其他分支。用鄰接串列時，完整走訪為 O(V+E)。BFS 可求無權圖的最少邊數路徑；一般不同權重最短路徑不能直接套 BFS。[DS3]
+Stable sorting preserves the order of equal-key records. Sorting can make later searches cheaper, but sorting for only one lookup may not be worthwhile.
+
+**D7:** Merge [2,7] with [3,5]: compare front items and append 2,3,5,7. Each merge layer over n elements costs O(n), with O(log n) layers. In a sensor log sorted by timestamp, stable sorting preserves acquisition order when equal timestamps have distinct sequence IDs.
+
+### Algorithm design patterns
+
+| Pattern | Core idea | Example |
+| --- | --- | --- |
+| Divide and conquer | Solve smaller independent pieces and combine | Merge sort |
+| Greedy | Make a locally optimal choice with a proof of global correctness | Nonnegative-edge Dijkstra selection |
+| Dynamic programming | Reuse overlapping subproblem results | Minimum cost on a grid |
+| Sliding window | Maintain state for a moving contiguous region | Rolling mean |
+| Two pointers | Move boundaries based on an invariant | Merge sorted arrays |
+
+**Worked dynamic-programming example.** For a grid with cell costs [[1,3,1],[1,5,1],[4,2,1]], move only right or down. Let dp[r][c] be min cost to reach that cell including its cost. Fill first row/column by their predecessor; elsewhere add cell cost to min(top,left). The table is [[1,4,5],[2,7,6],[6,8,7]], minimum 7. If you only need the final cost, one row of state may suffice rather than an entire matrix. State compression is a memory trade-off, not a different recurrence.
+
+## 8. Graphs, graph search and dependencies
+
+A graph has vertices and edges. Edges may be directed or undirected and weighted or unweighted. A general graph may contain cycles. Avoid revisiting already discovered vertices.
+
+| Representation | Space | Best suited to |
+| --- | --- | --- |
+| Adjacency list | O(V+E) | Sparse graphs and traversing neighbors |
+| Adjacency matrix | O(V²) | Dense graphs or constant-time edge-existence query |
+
+Breadth-first search (BFS) uses a queue and visits vertices by distance in number of edges. Depth-first search (DFS) explores a branch then returns. For adjacency lists, a full traversal is O(V+E). In an unweighted graph BFS finds minimum edge count; for arbitrary weighted graphs it need not find minimum total cost.
 
 ```mermaid
 flowchart TD
- A[A] --> B[B]
- A --> C[C]
- B --> D[D]
- C --> D
- D --> E[E]
+  A["A"] --> B["B"]
+  A --> C["C"]
+  B --> D["D"]
+  C --> D
+  D --> E["E"]
 ```
 
-**例 D8：** 從 A 出發，按圖中 B 再 C 的順序，BFS 層次為 `{A}`、`{B,C}`、`{D}`、`{E}`。A 到 E 最少 3 條邊。D 被 B 發現後，C 再遇到 D 不應重複入隊。
+**D8:** Starting at A, BFS layers are {A}, {B,C}, {D}, {E}. The shortest path uses three edges. Mark D discovered when enqueued by B so C does not enqueue it again.
 
 ```python
 from collections import deque
@@ -239,39 +287,107 @@ g = {"A": ["B", "C"], "B": ["D"], "C": ["D"], "D": ["E"]}
 assert bfs_distance(g, "A") == {"A": 0, "B": 1, "C": 1, "D": 2, "E": 3}
 ```
 
-生活應用：社群關係、交通網路、課程先修依賴。先修依賴通常用有向無環圖 DAG；topological sort（拓樸排序）列出符合依賴的順序，若存在循環就沒有這種完整順序。
+A directed acyclic graph (DAG) can model course prerequisites or firmware startup dependencies. Topological sorting lists vertices after their dependencies. If a cycle exists, a full valid topological order cannot exist.
 
-## 9. 如何選結構，以及下一步學什麼
+**Dependency exercise.** Clock initialization precedes sensor initialization; storage is independent; logging requires both sensor and storage. One legal order is clock, sensor, storage, logging. Clock, storage, sensor, logging is also legal. Adding a dependency of clock on logging creates a cycle, so no valid order exists.
 
-| 需求 | 先考慮 | 進階延伸 |
+Dijkstra's algorithm uses a priority queue and assumes nonnegative edge weights. It is useful as an algorithm exercise on a network cost graph. With negative weights, choose another suitable algorithm and determine whether reachable negative cycles make minimum distances unbounded.
+
+## 9. Choosing a structure under embedded constraints
+
+| Requirement | First candidate | Advanced alternative |
 | --- | --- | --- |
-| 依索引快速讀取 | 動態陣列 | 記憶體局部性 |
-| 依 key 精確查詢 | Hash map | 碰撞、負載與對抗輸入 |
-| 排序與範圍查詢 | 平衡 BST | AVL、red-black tree |
-| 反覆取最小值 | Heap | Dijkstra；非負邊權前提 |
-| 前綴查詢 | Trie 字首樹 | 字典、自動完成 |
-| 磁碟上大量有序資料 | B-tree / B+ tree | 區塊 I/O 與資料庫索引 |
-| 動態合併集合 | Disjoint-set union | 路徑壓縮、Kruskal |
+| Fast valid index | Array | Cache-aware layout |
+| Exact key lookup | Hash map | Fixed direct table when keys bounded |
+| Range queries | Balanced BST | B/B+ tree for block storage |
+| Repeated minimum | Binary heap | Specialized queue |
+| Prefix lookup | Trie | Compressed trie |
+| Merge disjoint groups | Disjoint-set union | Path compression and union by rank |
+| Latest N measurements | Fixed rolling ring | Streaming window aggregate |
+| Pending event delivery | Bounded FIFO | Verified concurrency-safe queue |
 
-以上進階主題提供定位，完整證明與實作需接續原教材。資料結構和演算法相互配合；動態規劃、貪婪法與分治法屬更廣的演算法設計方法。
+For each design, write the maximum memory, overflow policy, ownership, worst-case time requirement, and failure cases. The most sophisticated structure is not necessarily the best. For small fixed sets, a linear scan may be predictable and fast enough. Be careful when relying on expected complexity for a hard deadline.
 
-> [!TIP]
-> 每學一種結構，畫出 4–6 個元素，手做插入、刪除與搜尋，再問：空結構怎麼辦？只有一筆呢？重複 key 呢？哪些假設讓複雜度成立？
+## 10. Rolling window: a wearable sensor example
 
-## 10. 練習與詳解
+A FIFO answers "what is the next unconsumed event?" A rolling window answers "what are the newest N measurements?" They can use similar ring storage with different overflow contracts.
 
-1. 1000 筆未排序陣列找一個不存在的 key，最壞看幾筆？**1000 筆，O(n)**；依索引讀值才是 O(1)。
-2. 每次動態陣列滿了把容量加倍，是否每次 append 都 O(1)？**不是**；擴容那次 O(n)，一串 append 的總搬移次數形成幾何級數，攤銷才是 O(1)。
-3. BST 插入 5、4、3、2、1，未平衡時高度（邊數）多少？**4**；不能假定高度 log n。
-4. Min-heap 的左子樹所有值必定小於右子樹嗎？**不必**；只有父子之間的 heap order。
-5. 在有環圖中 BFS 若沒有 seen/distance 判斷會怎樣？**可能重複加入，甚至不終止**；發現時就標記可避免重複入隊。
-6. 地圖每條路距離不同，BFS 找到的最少道路條數必定總距離最短嗎？**不一定**；應依權重條件選最短路徑演算法。
+| Design | Full behavior | Use |
+| --- | --- | --- |
+| One-slot-reserved FIFO | Reject or block according to contract | Ordered pending events |
+| Count-based rolling window | Evict the oldest, insert newest | Recent mean and trends |
+| Growable container | Allocate according to policy | Non-real-time variable capacity |
 
-## 11. 公開教材例題與查核來源
+**D12 trace:** capacity 3, starting empty. Insert 10,20,30,40,50:
 
-- **[DS1]** [Pat Morin, Open Data Structures](https://opendatastructures.org/)：第 2–6、10 章，陣列、鏈結串列、hash、樹與 heap。
-- **[DS2]** [§11.1 Comparison-Based Sorting](https://opendatastructures.org/ods-python/11_1_Comparison_Based_Sorti.html)：merge、quick、heap sort 的分析；對照本篇 D7 的自編小例。
-- **[DS3] 公開教材實例導讀：** [§12.3 Graph Traversal, Figure 12.4](https://opendatastructures.org/ods-python/12_3_Graph_Traversal.html) 展示從頂點 0 開始的 BFS。先依原書鄰接順序追蹤 queue，再對照圖中的發現順序；換鄰接順序可能改變同層順序。原圖未複製，本篇 D8 為另行自編的小圖。
-- **[DS4] 公開教材遞迴導讀：** [§6.1 BinaryTree](https://www.opendatastructures.org/ods-python/6_1_BinaryTree_Basic_Binary.html) 的 size 遞迴，以空樹 0、非空樹 1+左右大小理解 base case（基底情況）。
+| Sample | Physical array | Next write w | Count | Oldest → newest | Total |
+| --- | --- | ---: | ---: | --- | ---: |
+| 10 | 10,-,- | 1 | 1 | 10 | 10 |
+| 20 | 10,20,- | 2 | 2 | 10,20 | 30 |
+| 30 | 10,20,30 | 0 | 3 | 10,20,30 | 60 |
+| 40 | 40,20,30 | 1 | 3 | 20,30,40 | 90 |
+| 50 | 40,50,30 | 2 | 3 | 30,40,50 | 120 |
 
-查核日期：2026-09-28 UTC。讀完本篇應能比較主要結構、手算小例與說明複雜度條件；不以背完所有程式碼為目標。
+Mean at the last step is 40. Index wraps using (w+1)%N. When full, w identifies the oldest slot to be replaced. A repeated scan computes sum and mean in O(N) time; a running sum subtracts the outgoing value if full and adds the incoming value in O(1) time. A sum needs enough width to represent every valid total and intermediate operation.
+
+A window of N samples is not necessarily a window of T seconds if sampling intervals vary. Store timestamps or use a time-window policy if that is the actual requirement. Reject invalid samples before mutating state. This single-threaded model says nothing about memory ordering or safe concurrency.
+
+### Guided lab: reference model before implementation
+
+Write the following reference in Python, then hand-write a C implementation without copying a finished answer. The Python reference intentionally rescans the data to make its behavior obvious.
+
+```python
+from collections import deque
+
+window = deque(maxlen=3)
+expected = [10, 15, 20, 30, 40]
+for sample, mean in zip([10, 20, 30, 40, 50], expected):
+    window.append(sample)
+    assert sum(window) / len(window) == mean
+```
+
+Test empty, one item, exactly full, first wrap, repeated wraps, repeated values, negative/maximum allowed values and rejected input according to your contract. After every accepted sample, compare C count, sum, mean and logical ordering to the reference. Check that each rejected sample leaves the complete state unchanged. Run debug and release tests. Only after the host logic is correct should you modify it to acquire data from hardware.
+
+### More advanced: sliding maximum
+
+A monotonic deque stores candidate indices in decreasing value order and discards expired indices. For [2,1,5,3,4] with a window of 3, the maxima are 5,5,5. Insert indices, remove smaller-or-equal trailing values using a stated tie policy, remove any front index outside the current window, then read the front. Each index is inserted and removed at most once: total O(n), amortized O(1) per observation. One insertion may remove several entries, so amortized constant time does not imply a constant worst-case latency.
+
+## 11. Practice and worked answers
+
+1. Search for an absent key in 1000 unsorted elements. How many comparisons in the worst case?
+2. Does amortized O(1) append imply every append is constant time?
+3. Insert 5,4,3,2,1 into an unbalanced BST. What is height in edges?
+4. Must every value in a min-heap's left subtree be smaller than every right-subtree value?
+5. Why mark a vertex when it is discovered for BFS?
+6. Does minimum number of roads imply minimum distance?
+7. A physical ring has 16 slots and reserves one. How many items are usable?
+8. What happens to sum when a full three-sample window [8,9,10] accepts 11?
+9. Is a hash table lookup always constant time?
+10. Why is a 50 Hz stream with 10 samples not always exactly 0.2 seconds of measurements?
+
+<details><summary>Worked answers</summary>
+
+1. 1000; O(n).
+2. No, resizing can cost O(n).
+3. Four.
+4. No; only parent-to-child order is enforced.
+5. Prevent duplicate enqueuing and nontermination on cyclic graphs.
+6. No, use an algorithm appropriate to edge weights.
+7. 15.
+8. Previous sum 27 minus 8 plus 11 = 30; mean 10.
+9. No, expected performance requires assumptions; worst case may be O(n).
+10. A nominal 50 Hz interval is 20 ms. Ten timestamps can span nine nominal intervals (180 ms); a ten-sample block represents ten sampling periods in a different accounting convention. Jitter or dropped samples can further change the elapsed time. Define the time interval explicitly.
+
+</details>
+
+## 12. Primary sources and further reading
+
+- [Pat Morin, Open Data Structures](https://opendatastructures.org/): arrays, lists, hash tables, search trees and heaps.
+- [Comparison-Based Sorting](https://opendatastructures.org/ods-python/11_1_Comparison_Based_Sorti.html): merge, quick and heap sorting. D7 is an original small merge example.
+- [Graph Traversal, Figure 12.4](https://opendatastructures.org/ods-python/12_3_Graph_Traversal.html): follow the book's BFS neighbor order from vertex 0; this notebook's D8 uses a different original graph.
+- [BinaryTree basics](https://www.opendatastructures.org/ods-python/6_1_BinaryTree_Basic_Binary.html): base case and recursive tree traversal.
+- [MIT Practical Programming in C](https://ocw.mit.edu/courses/6-087-practical-programming-in-c-january-iap-2010/): implement structure operations in C.
+- [Python deque documentation](https://docs.python.org/3/library/collections.html#collections.deque): behavior of the reference container.
+- [Verification and Reliability](ESE_Core/09_Verification_and_Reliability.md): invariant tests, boundaries and evidence.
+
+Public sources supply concepts and identified examples; the practice problems and illustrations here are independently written. Python code is only a host model, not evidence of MCU implementation or timing.
