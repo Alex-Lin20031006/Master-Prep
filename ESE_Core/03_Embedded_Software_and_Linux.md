@@ -71,7 +71,7 @@ Bootloader 做早期準備並載入 kernel；kernel 初始化核心服務；root
 
 ### 1.1 Ring buffer 的不變量
 
-Head是下次寫位置、tail是下次讀位置。選擇「保留一格」方案：head==tail表示empty，`(head+1)%N==tail`表示full，有效容量N−1。另一方案以count區分full/empty；不要混合兩個定義。
+Head是下次寫位置、tail是下次讀位置。選擇「保留一格」方案：head==tail表示empty，`(head+1)%N==tail`表示full，有效容量N−1。另一方案以count區分full/empty；不要混合兩個定義。這份練習採 FIFO 滿時拒絕新資料（reject-new）；moving-average ring buffer 也可以採滿時覆寫最舊資料（overwrite-oldest）。兩者都合理，但契約與測試不同。
 
 **例 S2：容量。** N=8、head=6、tail=2，count=(6−2+8)%8=4；再push三筆後full，第四筆須依策略拒絕。多執行緒下head/tail更新還需memory ordering，本文單執行緒練習不能直接當lock-free實作。
 
@@ -102,7 +102,7 @@ Preprocess→compile→assemble→link。Header提供宣告；source提供定義
 
 **例 S4：精度與溢位。** 1000筆12-bit unsigned ADC相加，最大4,095,000，小於2³²，`uint32_t`可容納；`uint16_t`不行。先累加再除1000可避免每筆先整數除法造成的過度截斷。
 
-本目錄附完整可編譯的 `examples/firmware_core.c`：測little-endian decode、overflow guard與ring buffer。
+本目錄附完整可編譯的 [examples/firmware_core.c](examples/firmware_core.c)：測 little-endian decode、overflow guard 與 ring buffer。測試涵蓋邊界與失敗時保持原輸出值，也交錯寫入／讀取以確認跨回繞仍維持 FIFO 順序。這是 host 測試 harness，故刻意保留 assert，即使編譯時帶 NDEBUG 也不會略過檢查；正式 firmware 不應把必要的操作放在可能被移除的 assert 中。
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror -O0 -g ESE_Core/examples/firmware_core.c -o /tmp/firmware_core

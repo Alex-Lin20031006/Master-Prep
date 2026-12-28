@@ -182,4 +182,4 @@ Zephyr `native_sim` 產生 Linux executable，不是原生 macOS target，也不
 | R3 | [FreeRTOS mutex 文件](https://freertos.org/Real-time-embedded-RTOS-mutexes.html) | Priority inheritance 與使用限制 |
 | R4 | [Zephyr native_sim](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html) | 模擬時間、Linux host 與限制 |
 
-`examples/check_models.py` 重算 R2–R4；P2 完整排程工具為 planned。
+[examples/check_models.py](examples/check_models.py) 重算 R2–R4，並測有期限不通過的案例。檢查條件即使在 `python3 -O` 仍會執行；這只是上述假設內的算術模型，不是 RTOS、硬體排程量測或 P2 完整工具（planned）。
