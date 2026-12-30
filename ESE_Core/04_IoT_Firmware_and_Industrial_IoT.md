@@ -79,7 +79,19 @@ flowchart LR
   class D rejectStage;
 ```
 
-The following Python reference accepts bounded test chunks and demonstrates how arbitrary stream boundaries can be reassembled. It is not a production socket server.
+The following Python reference demonstrates bounded stream reassembly. It is not a production socket server. [RFC 9293, §2.2](https://www.rfc-editor.org/rfc/rfc9293.html#section-2.2) defines TCP's stream abstraction; the [Python socket programming guide](https://docs.python.org/3/howto/sockets.html) describes partial reads and end-of-stream behavior. Our length-prefix protocol and recovery policy are original teaching choices.
+
+**Key terms:** A *frame* is one complete application message; a *chunk* is the piece of data returned to the program on one read. A *terminal status* ends this decoder instance. *EOF* (end of file/stream) means no more inbound bytes, not just that the peer is temporarily quiet. Do not confuse a legal zero-length payload with an empty socket receive signaling EOF.
+
+| Input, in order (hex; ASCII shown as letters) | Pending after input | Complete frames returned | Status |
+| --- | --- | --- | --- |
+| `00` | `00` | none | open |
+| `03 41 42` | `00 03 41 42` | none | open |
+| `43 00 01 58` | empty | ABC, X | open |
+| `01 01` | empty | none | invalid length |
+| `00 01 59` (after invalid length) | empty | none | invalid length |
+
+A length of `01 01` is 257, outside our 0–256 bound. This protocol has no reliable resynchronization marker, so do not guess where the next header starts after an invalid length. End this stream, and create a new decoder only for a new connection. Crucially, if a valid frame A and then an invalid header arrive within the same chunk, A must still be returned before reporting the error. Otherwise the result would change depending on where the network happened to split its reads.
 
 ```python
 class Decoder:
@@ -88,8 +100,12 @@ class Decoder:
 
     def __init__(self):
         self.pending = bytearray()
+        self.status = None  # None means that the stream is still open.
 
     def feed(self, chunk):
+        # Return (complete frames, terminal status or None).
+        if self.status is not None:
+            return [], self.status
         if len(chunk) > self.MAX_CHUNK:
             raise ValueError("input chunk too large")
         self.pending.extend(chunk)
@@ -98,32 +114,91 @@ class Decoder:
             length = int.from_bytes(self.pending[:2], "big")
             if length > self.MAX_PAYLOAD:
                 self.pending.clear()
-                raise ValueError("invalid frame length")
+                self.status = "invalid length"
+                break
             if len(self.pending) < 2 + length:
                 break
             frames.append(bytes(self.pending[2:2 + length]))
             del self.pending[:2 + length]
-        return frames
+        return frames, self.status
+
+    def finish(self):
+        # Call only on actual end-of-stream, not on a temporary timeout.
+        if self.status is None:
+            self.status = "truncated frame" if self.pending else "eof"
+            self.pending.clear()
+        return self.status
+
 
 def check(condition):
     if not condition:
         raise RuntimeError("framing check failed")
 
+
 decoder = Decoder()
-check(decoder.feed(b"\x00") == [])
-check(decoder.feed(b"\x03AB") == [])
-check(decoder.feed(b"C\x00\x01X") == [b"ABC", b"X"])
-check(decoder.feed(b"\x00\x00") == [b""])
+check(decoder.feed(b"\x00") == ([], None))
+check(decoder.feed(b"\x03AB") == ([], None))
+check(decoder.feed(b"C\x00\x01X") == ([b"ABC", b"X"], None))
+check(decoder.feed(b"\x00\x00") == ([b""], None))
+check(decoder.finish() == "eof")
+check(decoder.feed(b"\x00\x01Y") == ([], "eof"))
+
+# Known wire bytes and expected outcome, independent of Decoder.
+cases = [
+    (b"\x00\x03ABC\x00\x00\x00\x01X", [b"ABC", b"", b"X"], "eof"),
+    (b"\x00\x01A\x01\x01\x00\x01X", [b"A"], "invalid length"),
+    (b"\x00\x01A\x00", [b"A"], "truncated frame"),
+    (b"\x00\x01A\x00\x02B", [b"A"], "truncated frame"),
+]
+
+# Try all ways of placing cuts between bytes in each short stream.
+partitions = 0
+for wire, expected_frames, expected_status in cases:
+    for mask in range(1 << (len(wire) - 1)):
+        cuts = [0] + [i for i in range(1, len(wire))
+                      if mask & (1 << (i - 1))] + [len(wire)]
+        d = Decoder()
+        received = []
+        for start, stop in zip(cuts, cuts[1:]):
+            frames, status = d.feed(wire[start:stop])
+            received.extend(frames)
+            check(len(d.pending) <= 257)
+        check(received == expected_frames)
+        check(d.finish() == expected_status)
+        check(d.finish() == expected_status)
+        check(d.feed(b"\x00\x01Z") == ([], expected_status))
+        partitions += 1
+
+# Exact maximum payload; rejected oversized chunk leaves state intact.
+d = Decoder()
+check(d.feed(b"\x01\x00" + b"Q" * 255) == ([], None))
 try:
-    decoder.feed(b"\x01\x01")
+    d.feed(b"X" * 1025)
 except ValueError:
     pass
 else:
-    raise RuntimeError("invalid length accepted")
-print("PASS: stream framing")
+    raise RuntimeError("oversized chunk accepted")
+check(d.feed(b"Q") == ([b"Q" * 256], None))
+check(d.finish() == "eof")
+d = Decoder()
+check(d.feed(b"\x00" * 1024) == ([b""] * 512, None))
+check(d.finish() == "eof")
+print(f"PASS: {partitions} stream partitions and boundary cases")
 ```
 
-The sample's maximum transient pending input is bounded by the previous incomplete frame plus the allowed chunk. In a real driver, bound each allocation, define EOF with a partial frame, and limit dispatch per event loop iteration. Never read or allocate a claimed length before validation. Endianness should be specified at the wire boundary, not inferred from CPU layout.
+Calling code should dispatch the complete frames first (after validating their application schema), act on the terminal status, and stop reading from that decoder. A temporary timeout or would-block is not EOF; the caller has a separate timeout/reconnect policy. A real socket receive returning an empty byte string calls `finish()`, which reports clean EOF only when no partial header or payload remains. An empty `feed(b"")` in the model has no such meaning.
+
+**Memory bound calculation:** At most 257 unconsumed bytes remain after a successful feed (two-byte header plus 255 of a maximum 256-byte payload). Before parsing a new allowed chunk, pending data is at most 257 + 1024 = 1281 bytes; the temporary returned frames and interpreter/object overhead are additional memory. A C microcontroller can use a fixed-size header and payload buffer instead. Front deletion and copies in this Python example favor clarity, not optimum performance. Establish total memory and dispatch budgets, timeouts, and backpressure for the actual driver; this code tests host-level framing only, not hardware, real sockets, or authentication.
+
+#### Independent practice: verify a parser before using it
+
+- **Trace first:** Without running the example, list the pending bytes and output after feeds `00 02`, `41`, and `42 00 00`. Then verify that one empty payload is a real message.
+- **Implement separately:** Write a decoder using an explicit header/payload state and a fixed-size buffer, using the same wire format. Do not carry a partial frame into a new stream.
+- **Test the contract:** Feed identical golden wire bytes in different chunk partitions, including valid frames followed by an invalid header. Verify the exact accepted prefix and terminal result. Try EOF after one header byte, after the last full frame, and during a payload; then test lengths 0, 256, 257, and oversized chunks.
+- **Debug:** If a coalesced read loses an earlier valid message, inspect when the completed list is returned. If a partial payload passes EOF, check the retained-data invariant. Deliberately introduce one of these bugs and demonstrate a failed regression test before fixing it.
+- **Engineering checkpoint:** Explain why a read boundary is not a protocol boundary, what memory is bounded (and what is not), why the framing layer cannot establish semantic validity or authentication, and how the same test vectors can later be applied to a C implementation.
+
+The short known-byte tests above cover **680 distinct chunk partitions** plus boundary checks. These are deterministic test cases, not a probability claim about real network delivery or a proof against all failures.
 
 ### Delivery rate and bottlenecks
 
