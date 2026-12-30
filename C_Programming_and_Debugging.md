@@ -417,6 +417,129 @@ int *bad_pointer(void) {
 
 The lifetime of the automatic object ends when the function returns. Return its value, let the caller supply storage, or deliberately manage the lifetime of a resource. A static local object has different lifetime but introduces shared mutable state and reentrancy concerns.
 
+### Safe array moves: elements, bytes, aliases and bounds
+
+A common firmware task is to compact a partly consumed receive buffer or shift samples within a caller-owned array. Two ranges may overlap: different pointer expressions can refer to some of the same objects (**aliasing**). A loop that copies forward is not always correct. Use a defined interface, validate the range, and then choose the correct copying operation.
+
+| Expression | Units / meaning |
+| --- | --- |
+| `capacity` | Number of live elements supplied by the caller |
+| `src`, `dst` | Source and destination element indices |
+| `count` | Number of elements to copy, not bytes |
+| `sizeof *samples` | Size of one element in C bytes |
+| `samples + src` | Pointer to the source element |
+| `count * sizeof *samples` | Byte count passed to a C memory-copy function |
+
+The **owner** supplies the valid writable array and its true capacity. The function borrows that storage only during the call; it does not allocate, free, or retain a pointer. Even rigorous validation of integers cannot prove that a non-null pointer refers to a live array of the claimed size. Do not pass a dangling pointer, uninitialized pointer, or fabricated capacity.
+
+Use `memcpy` only when the copied source and destination ranges do not overlap. `memmove` permits overlap, behaving as though the original bytes were preserved before writing the destination. That guarantee describes the result, not necessarily a real temporary heap allocation. Both functions use byte counts, not element counts; both require valid ranges and appropriate pointers. See [WG14 N1570 C11 draft §7.24.1 and §7.24.2](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf). The following program is built as C17.
+
+**Trace — shift three elements one position right.** Initial array: [10,20,30,40,50], source index 0, destination index 1, count 3.
+
+| Step | Incorrect forward loop | Correct overlapping move |
+| --- | --- | --- |
+| Before | 10,20,30,40,50 | 10,20,30,40,50 |
+| Write 0 → 1 | 10,10,30,40,50 | Original source values: 10,20,30 |
+| Write 1 → 2 | 10,10,10,40,50 | Destination receives those original values |
+| Final | 10,10,10,10,50 | 10,10,20,30,50 |
+
+Observe why `src + count <= capacity` alone is unsafe for unchecked unsigned inputs: the addition can wrap and become small. First reject `src > capacity` and `dst > capacity`; only then check `count <= capacity - src` and `count <= capacity - dst`. Also avoid overflow when converting element counts to bytes. C's short-circuit evaluation of `||` ensures the subtractions are evaluated after the preceding guards succeed. This contract rejects a null pointer even on an empty move, and permits a zero-count no-op at an index equal to capacity.
+
+**Worked example C3a — overlap-safe move and an independent reference check.** Use the original array as an oracle rather than copying from the partially changed array. The tests cover every small index/count combination, and four extreme cases. No hardware reads or writes are attempted.
+
+```c
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Caller owns capacity live uint16_t elements starting at samples.
+ * All indices and count are in elements, not bytes.
+ * Return false without writes on invalid arguments.
+ */
+static bool move_samples(uint16_t *samples, size_t capacity,
+                         size_t dst, size_t src, size_t count) {
+    if (samples == NULL || capacity > SIZE_MAX / sizeof *samples ||
+        src > capacity || dst > capacity ||
+        count > capacity - src || count > capacity - dst) {
+        return false;
+    }
+    if (count == 0) {
+        return true;  /* No dereference, even at the one-past index. */
+    }
+    memmove(samples + dst, samples + src, count * sizeof *samples);
+    return true;
+}
+
+int main(void) {
+    const uint16_t original[] = {10, 20, 30, 40, 50};
+    const size_t cap = sizeof original / sizeof original[0];
+    size_t checked = 0;
+
+    /* Exhaust all small index/count combinations, including invalid ones. */
+    for (size_t src = 0; src <= cap + 1; ++src) {
+        for (size_t dst = 0; dst <= cap + 1; ++dst) {
+            for (size_t count = 0; count <= cap + 1; ++count) {
+                uint16_t actual[5];
+                uint16_t expected[5];
+                for (size_t i = 0; i < cap; ++i) {
+                    actual[i] = original[i];
+                    expected[i] = original[i];
+                }
+                /* Small, bounded inputs: these oracle additions cannot wrap. */
+                const bool valid = src <= cap && dst <= cap &&
+                                   src + count <= cap && dst + count <= cap;
+                if (valid) {
+                    for (size_t i = 0; i < count; ++i) {
+                        expected[dst + i] = original[src + i];
+                    }
+                }
+                if (move_samples(actual, cap, dst, src, count) != valid) {
+                    fputs("FAIL: status mismatch\n", stderr);
+                    return 1;
+                }
+                for (size_t i = 0; i < cap; ++i) {
+                    if (actual[i] != expected[i]) {
+                        fputs("FAIL: contents mismatch\n", stderr);
+                        return 1;
+                    }
+                }
+                ++checked;
+            }
+        }
+    }
+
+    uint16_t actual[] = {10, 20, 30, 40, 50};
+    if (move_samples(actual, cap, 0, SIZE_MAX, 1) ||
+        move_samples(actual, cap, SIZE_MAX, 0, 1) ||
+        move_samples(actual, cap, 1, 1, SIZE_MAX) ||
+        move_samples(NULL, 0, 0, 0, 0)) {
+        fputs("FAIL: invalid argument accepted\n", stderr);
+        return 1;
+    }
+    for (size_t i = 0; i < cap; ++i) {
+        if (actual[i] != original[i]) {
+            fputs("FAIL: invalid operation modified data\n", stderr);
+            return 1;
+        }
+    }
+    printf("PASS: %zu small moves and 4 extreme cases\n", checked);
+    return 0;
+}
+```
+
+Expected output: `PASS: 343 small moves and 4 extreme cases`. Compile with the C17 flags in Chapter 3. Checks remain active in optimized builds with `-DNDEBUG`, because they do not rely on the `assert` macro. The exhaustive test uses additions only for deliberately small bounded test values, while the production-style argument checks use subtraction; this keeps the reference independent from the implementation logic. The extreme cases check that the operation returns failure and preserves the original array. This is a sequential memory model: actual shared DMA/ISR buffers require a separate ownership and synchronization design.
+
+**Independent practice (do not copy the answer first):**
+
+1. Hand-trace `move_samples(x, 5, 0, 1, 3)` from [10,20,30,40,50]. Compare the array and the function's result after running. Expected: [20,30,40,40,50].
+2. Predict whether source index 5 with count 0 succeeds, and source index 5 with count 1 fails. Explain why neither case should dereference a one-past pointer.
+3. In your own test copy only, replace the move with a forward loop. Identify a case that fails the reference test and restore the overlap-safe operation. To extend the lab, implement a distinct backward/forward algorithm without `memmove`, and compare it against this reference over the same ranges. Do not call `memcpy` on overlapping ranges as an experiment, because its behavior there is undefined.
+4. Build a mock UART receive-buffer compaction module with independent tests for zero consumed bytes, all consumed bytes, invalid consumed count and a full buffer. Specify the invariant relating used length and capacity; decide which layer owns the receive buffer. Keep this separate from a rolling-statistics ring buffer, where copying all samples on each insertion is unnecessary. Explain the execution cost and target synchronization limits.
+
+**Competency check:** distinguish pointer and element, explain byte count vs capacity, demonstrate the overlap bug, defend why the arithmetic guards precede pointer formation, and show unchanged data after rejected input.
+
 ## 7. Structured data, bit operations and contracts
 
 A struct groups related data. An enum names status values. Do not serialize a struct simply by copying its raw memory across a communication link: padding, alignment, byte order, and ABI can vary.
