@@ -244,6 +244,43 @@ If scale=0.02, zero point=0 and real=1.23, the nearest code is about 62 under a 
 
 **Storage:** 10,000 float32 weights occupy 40,000 bytes; int8 weights occupy 10,000 bytes before metadata. This four-to-one weight-storage ratio does not prove total memory or execution time shrinks by four. Intermediate activation storage, model metadata, alignment, code, stack, tensor arena and conversion overhead also matter.
 
+### Integer inference lab: centered inputs, bias, and requantization
+
+The quantized input code is not the physical input, and an int8 weight is not the real weight. Consider one dense output (no fused activation). Let input scale and zero point be sx and zx, the symmetric weight scale be sw (weight zero point = 0), and output scale and zero point be sy and zy. The int32 bias code qb is expressed in accumulator units, so its real value is qb × sx × sw. All scales must be positive and finite.
+
+- **Center:** convert each input code to the wider signed value qx - zx before multiplication.
+- **Accumulate:** A = qb + Σ (qx[i] - zx) × qw[i]. Do not accumulate in int8. The real-valued dot-product approximation including bias is sx × sw × A.
+- **Requantize:** use multiplier M = sx × sw / sy, calculate round(A × M), then add output zero point zy in a sufficiently wide type. Clamp to the destination range [-128, 127] before converting to int8. An operator with a fused activation may specify different output clamp limits.
+
+This is a reference arithmetic model with nearest rounding, halfway values rounded away from zero; it is not a bit-exact kernel for a specific inference runtime. Fixed-point multiplier/shift implementations may approximate the real multiplier and use different rounding behavior. Use the deployed operator's actual implementation and quantization metadata to produce or validate golden vectors.
+
+**Worked example.** Use sx=0.10, zx=-3, sw=0.05, qb=4, sy=0.01, zy=5, qx=[-1,2,-4], qw=[6,-4,3]. Assume the codes are already valid. These are hypothetical dimensionless features and weights, not health data.
+
+| Step | Calculation | Result |
+| --- | --- | --- |
+| Center | [-1-(-3), 2-(-3), -4-(-3)] | [2,5,-1] |
+| Products | [2×6,5×(-4),(-1)×3] | [12,-20,-3] |
+| Accumulator | 12-20-3+4 | -7 |
+| Real-valued reference | 0.10×0.05×(-7) | -0.035 |
+| Requantize | round(-7×0.5)+5 = -4+5 | 1 |
+| Dequantize | 0.01×(1-5) | -0.04 |
+
+The pre-clamp error is -0.005 in the illustrative real units. Omitting input zero-point correction instead gives accumulator -22 and output code -6 (real -0.11). So a test using only zero-centered examples would miss an important implementation defect. An exact input code equal to zx represents real zero; it contributes zero even if its code is not zero.
+
+**Accumulator and output bounds.** With qx and zx in [-128,127] and symmetric qw in [-127,127], one product magnitude can reach 255×127=32,385. For n products, a conservative sufficient bound for a signed int32 accumulation is n×32,385 + |qb| ≤ 2,147,483,647. With qb=0 this gives n≤66,311; real model bounds may be tighter. Compute this bound in a wider integer type (even |INT32_MIN| needs care); before signed overflow, choose a compatible kernel/model, wider checked reference, or a justified tighter bound. The centered difference can exceed the int8 range but fits in int16. In C, promote both operands and the accumulator before arithmetic; do not use unchecked signed-overflow or narrow-and-wrap as saturation. When output clips, its dequantized error is not bounded by half a quantization step.
+
+For multiple output channels, each may use its own weight scale and bias scale. M must then be calculated for the corresponding channel; do not assume all channels share one multiplier. Check the version-specific operator contract, array shapes, bias type, quantization dimension, supported operators, normalization order, and output activation before matching host and target values. Preserve the exact scale/zero-point metadata with the trained artifact.
+
+**Independent practice and acceptance criteria.** Hold the worked input and weights fixed. Replace qb with 500, then -300. Calculate raw accumulator, output before clamp, final code and dequantized output. Design regression cases with nonzero zx and zy, extreme signed codes, a nonzero bias, both saturation endpoints, positive and negative half ties, multiple weight scales, and an invalid scale or malformed shape. Independently compare real-valued dot products of dequantized inputs and weights against the wide-integer arithmetic; compare deployed reference output codes using that runtime's documented rounding and tolerances.
+
+<details><summary>Worked answer</summary>
+
+For qb=500: A=489, round(244.5)+5=250, clamp to 127, dequantize to 1.22 (rather than the unbounded pre-quantization approximation 2.445). For qb=-300: A=-311, round(-155.5)+5=-151, clamp to -128, dequantize to -1.33 (rather than -1.555). A pre-clamp conversion to int8 would risk wrapping to an incorrect result. Record the expected raw A and code, not just the predicted class, so an offset, bias, rounding or clamp mistake is localizable.
+
+</details>
+
+Sources for the actual operator conventions: [Google LiteRT 8-bit quantization specification](https://developers.google.com/edge/litert/quantization/quantization_spec), especially the symmetric weight and fully connected operator descriptions, and [Arm CMSIS-NN fully connected support functions](https://arm-software.github.io/CMSIS-NN/latest/group__supportFC.html), which expose input/output offsets, multiplier, shift and activation bounds. Consult the documentation for the deployed library release; the example above is an original host-arithmetic exercise, not measured MCU behavior.
+
 ### Worked inference budget
 
 Model weights use 24 KiB of Flash; runtime code 48 KiB of Flash; application code 40 KiB. Total 112 KiB Flash before metadata and reserve. Tensor arena needs 32 KiB RAM, driver/buffers 12 KiB and stacks/other data 8 KiB: 52 KiB RAM before reserve. A device with 128 KiB Flash and only 48 KiB RAM cannot fit this RAM estimate even if its Flash budget appears sufficient. Separate memory domains and verify the actual map and runtime arena use.
