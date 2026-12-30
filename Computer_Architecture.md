@@ -791,6 +791,42 @@ Define a buffer state contract: FREE → FILLING → READY → PROCESSING → FR
 
 If DMA and CPU caches are not hardware coherent, the platform may require cache clean/invalidate with aligned memory ranges, barriers and ownership transitions. Incorrect maintenance can damage adjacent unrelated data if sharing a cache line. Use vendor docs or OS DMA API, not portable-C guesses. A CPU using stale cached data is possible even if physical RAM was updated correctly.
 
+#### 18.1 — Why an aligned, isolated DMA buffer matters
+
+**Mental model.** On a noncoherent device with a write-back CPU data cache, RAM and a cached copy of a line may temporarily contain different values. DMA accesses RAM independently of that CPU cache. A *dirty* line contains a CPU modification not yet written to RAM; a *clean* operation writes the modified line back; an *invalidate* operation discards the cached copy, so a later CPU read must obtain the current contents from memory. These describe different operations, not interchangeable ways to "refresh" a buffer. The granularity is a **cache line**, not an individual C variable.
+
+Suppose a cache line holds 32 bytes, including a one-byte CPU-owned flag at offset 0 and a DMA receive payload at offsets 8–23. Initially RAM has flag = 0 and payload bytes 0x11. The CPU caches the entire line and changes only its flag to 1; the line becomes dirty. The DMA then writes a new payload 0x72 directly into RAM while the CPU cache retains the previous payload. The two agents have incorrectly been allowed to own different bytes of one maintenance unit.
+
+| View immediately after DMA completes | CPU flag | First payload byte |
+| --- | --- | --- |
+| Cached copy (dirty) | 1 | 0x11 |
+| RAM | 0 | 0x72 |
+| If the dirty entire line is written back now (bad) | 1 | 0x11: new sample lost |
+| If the dirty line is instead discarded now (bad) | 0: flag lost | 0x72 |
+
+The last two rows are **alternative** hypothetical outcomes in a simple line-wide write-back model, not sequential operations or a recommended procedure. The problem is the shared line, not a missing call to one universal cache routine. Do not let another CPU-owned object or another active DMA slot share a line that may be maintained for this receive buffer.
+
+**Trace the footprint before choosing an allocation.** Consider a 48-byte payload beginning at illustrative byte address 0x1018 (not a real MCU address). With 32-byte lines, its half-open byte range is [0x1018, 0x1048). The maintenance footprint covers [0x1000, 0x1060): three complete lines, extending 24 bytes before and 24 bytes after the payload. Rounding the start down and the exclusive end up is not sufficient for safety if those extra bytes belong to independent data.
+
+| Allocation | Payload | Whole-line reserved storage | DMA byte count |
+| --- | --- | --- | --- |
+| Bad placement | [0x1018, 0x1048) | Overlaps unrelated storage in [0x1000, 0x1060) | 48 |
+| Example isolated slot | [0x1020, 0x1050) | [0x1020, 0x1060), including 16 padding bytes | 48 |
+
+For the isolated example, a second active slot or mutable metadata must begin outside that reserved range. The allocated size and the transfer length are different: never increase a receive transfer to include padding unless the peripheral protocol actually requires those additional bytes. Compute aligned extents with checked address/length arithmetic; zero-length operations need a separate policy, and a mathematical end address that cannot be represented must be rejected before rounding. In an actual linker layout or allocator, verify the required alignment and that the selected SRAM is accessible to the specific DMA controller.
+
+**Direction and ownership matter.**
+
+| Phase | CPU-to-device (transmit) | Device-to-CPU (receive) |
+| --- | --- | --- |
+| Before handing ownership to DMA | Complete payload stores; ensure device sees them | Ensure old dirty lines cannot later overwrite device-written data; follow platform's pre-receive maintenance contract |
+| While DMA owns the range | Do not modify or reuse it | Do not read, modify or reuse it |
+| After confirmed completion | Reclaim only when device no longer reads it | Establish CPU visibility of device writes before reading; follow required post-receive maintenance, including stale refills where applicable |
+
+On a cacheable noncoherent Cortex-M platform this may involve clean/invalidate operations, ordering barriers, an MPU noncacheable region or another vendor-supported approach. For example, ST describes 32-byte Cortex-M7 cache lines and distinct operations in [AN4839, Rev. 2 (STM32F7/H7)](https://www.st.com/resource/en/application_note/an4839-level-1-cache-on-stm32f7-series-stmicroelectronics.pdf), and [Arm CMSIS Cortex-M7 D-cache functions](https://arm-software.github.io/CMSIS_6/v6.3.0/Core/group__Dcache__functions__m7.html) document alignment requirements. They are not portable C APIs. A Linux kernel driver instead follows the operating system's mapping, direction, sync/unmap and ownership contracts (see [Linux Dynamic DMA mapping guide](https://docs.kernel.org/core-api/dma-api-howto.html#what-memory-is-dma-able)); a userspace pointer must not be substituted for a DMA bus address. Coherent allocations change cache visibility requirements, but do not remove the need for valid device ordering, completion and ownership.
+
+**Independent practice (host model, not hardware):** draw the isolated slots for 23 payload bytes starting at an aligned 32-byte boundary, then for 33 bytes. The minimal full-line storage is 32 and 64 bytes respectively, but the transfer lengths remain 23 and 33. Implement an address-range calculator using integer offsets and compare the computed whole-line set against a slower reference that enumerates each touched byte; test aligned start/end, a one-byte crossing, zero length, and overflow. In a separate abstract model, keep independent cached and RAM byte arrays, repeat the flag/payload example in both orders, and detect wrong final bytes with known patterns. If you cannot explain the mismatch, return to the ownership table and mark which agent holds the latest copy of each line. On a real board, use the specific DMA/cache/MPU documentation, guard patterns before and after allocation, distinct sample sequence numbers, and repeat transfers under CPU load. Record actual addresses, cache settings and observed results; a host model cannot establish target cache behavior.
+
 **New design example:** A producer emits 200/s; a worker may be unavailable for 0.8 s. At least ceil(160)=160 arriving samples need storage during this pause, plus any prior backlog, burst and boundary/metadata margin. At eight bytes each, incoming samples alone need 1280 bytes. A system whose average worker rate is below producer rate cannot solve indefinite overload just by adding finite RAM.
 
 <a id="ese-arch-04"></a>
