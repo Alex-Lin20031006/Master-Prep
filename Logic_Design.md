@@ -1077,6 +1077,44 @@ flowchart LR
 
 Do not tap the first FF output for ordinary destination logic; the second (or later) stage is the synchronized interface. A two-flop diagram is illustrative only; use target-specific attributes, placement, constraints and rates when implementing. For unrelated clocks, coordinated startup and reset handling also matter.
 
+### 11.1a — Transfer one coherent sensor word using an acknowledged handshake
+
+A single-bit synchronizer helps a receiving clock domain observe a persistent level. For a multi-bit value, the problem is different: all bits must describe the **same sample**. For instance, a source changes a four-bit counter from 0111 to 1000. A receiver that observes each bit independently might see 0000 or 1111, neither the old nor the new value. A *bundled-data* handshake transfers a stable word with synchronized control signals, rather than treating each bit as an independent event.
+
+Think of a mailbox for one outstanding record. The producer writes the payload, raises a request (REQ), and waits. The receiver consumes the payload exactly once and raises an acknowledgement (ACK). The producer lowers REQ, then the receiver lowers ACK. The complete return-to-zero cycle makes the mailbox available again. If a new sample arrives while busy, the source must queue it elsewhere, apply backpressure or account for a deliberate drop; overwriting the pending word is not permitted.
+
+| Source state | Source action |
+| --- | --- |
+| Idle | Accept one new payload and store it |
+| Prepare | Hold payload stable; assert REQ on a later source edge |
+| Wait for synchronized ACK=1 | Keep payload and REQ stable |
+| Wait for synchronized ACK=0 | Lower REQ; retain payload until the handshake completes |
+
+On the destination side, only the last request synchronizer stage is inspected by a state machine. When synchronized REQ is high and ACK is still low, accept the word on one destination edge **only if the local consumer is ready**, then raise ACK. While ACK is high, do not consume the same request again. Once synchronized REQ is low, lower ACK. Synchronize ACK back to the source; the source never reads the unsynchronized acknowledgement directly.
+
+**Worked trace (ideal digital teaching model):** source edges are 0, 10, 20, ... ns; destination edges are 5, 25, 45, ... ns. Both control directions have two registers. State machines read their second stage's *pre-edge* value, and registers update after the edge. Start from coordinated idle with all four synchronizer registers and REQ/ACK zero. The source prepares 0x72 at 0 ns; assume data reaches the receiver and meets setup/hold before capture. The consumer is stalled at 65 ns and ready at 85 ns.
+
+| Time (ns) | Domain | Event or post-edge state | Accepted records |
+| --- | --- | --- | --- |
+| 0 | Source | Store 0x72; REQ=0 | 0 |
+| 10 | Source | REQ becomes 1; source busy | 0 |
+| 25 | Destination | Request stage 1 becomes 1 | 0 |
+| 45 | Destination | Request stage 2 becomes 1 | 0 |
+| 65 | Destination | Controller sees request; consumer not ready; ACK=0 | 0 |
+| 85 | Destination | Consume 0x72 once; ACK becomes 1 | 1 |
+| 90, 100 | Source | ACK moves through stages 1 then 2 | 1 |
+| 110 | Source | Controller sees ACK high; REQ becomes 0 | 1 |
+| 125, 145 | Destination | Request stages 1 then 2 become 0 | 1 |
+| 165 | Destination | Controller sees REQ low; ACK becomes 0 | 1 |
+| 170, 180 | Source | ACK stages 1 then 2 become 0 | 1 |
+| 190 | Source | Controller sees ACK low; returns to idle | 1 |
+
+Why not accept on 45 ns? The controller sees the old second-stage value at that edge. Why not count again at 105 ns while REQ is still observed high? ACK is already high, so the request has been consumed. In this idealized example, capture latency from storage is 85 ns and completion takes 190 ns; neither is a guaranteed real synchronization delay. With the stated state machine the next source acceptance can occur on the 200 ns edge. A stalled destination or stopped clock prolongs the transaction.
+
+This is a **protocol model**, not a complete physical CDC implementation. The data path needs a demonstrated settling margin before capture and hold margin afterward, including routed bus delays/skew; merely delaying REQ in RTL is not proof. The two-stage controls need appropriate synchronizer attributes and implementation constraints. Use the matching vendor primitive and its timing/usage requirements; see [AMD XPM_CDC_HANDSHAKE, Vivado 7 Series UG953 (2022.2)](https://docs.amd.com/r/2022.2-English/ug953-vivado-7series-libraries/XPM_CDC_HANDSHAKE) and [Altera Platform Designer clock-domain adapters (Quartus Prime Pro 26.1)](https://docs.altera.com/r/docs/683609/26.1/quartus-prime-pro-edition-user-guide-platform-designer/reducing-logic-utilization-with-multiple-clock-domains). The table models a separate teaching protocol, not either vendor macro's cycle-accurate behavior. An asynchronous FIFO is usually a better starting point for sustained or bursty streams. Resetting just one endpoint mid-transfer can lose or repeat a record; specify coordinated reset, discard/restart and transaction epoch rules before handling that case.
+
+**Try independently:** implement two state machines in a host event-driven model. Use old register values when both clock edges occur at the same simulation timestamp; do not let whichever function runs first see the other's new state. Drive source payloads from an independent reference list, delay destination readiness for several edges, and record only actual receiver acceptances. Compare the entire ordered output with the input, including repeated equal payloads (equal values can be distinct samples). Check source stability while busy, accepted minus consumed in 0..1, and bounded completion when both clocks keep running and readiness eventually returns. Vary clock periods and phase, then deliberately remove the ACK guard or allow the source to overwrite data while busy; find a trace that violates the specification. If you cannot explain a mismatch, first return to the pre-edge/post-edge convention in CH5. For a real FPGA, collect RTL simulation, CDC reports, constrained timing and board measurements separately.
+
 ### 11.2 Debounce versus synchronization
 
 Mechanical switching may create several valid digital transitions around one physical press. Synchronization mitigates metastability propagation; debounce defines when the observed logical level is stable enough. Neither solves the other.
