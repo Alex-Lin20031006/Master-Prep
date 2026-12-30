@@ -154,6 +154,39 @@ assert phone.get("Unknown") is None
 
 Hash maps suit caches, registries, and symbol tables. If you need ordered ranges, a balanced search tree may be more suitable. For only eight known sensor IDs, a direct indexed table may offer simpler and more predictable behavior.
 
+### 5.1 Fixed-capacity linear probing: deletion, updates, and full-table behavior
+
+Imagine a small firmware registry that maps a nonnegative sensor ID to its most recent status. An open-addressed table of capacity 5 uses home index `key % 5` and advances one slot at a time, wrapping from 4 to 0. Each slot has a separate state: **EMPTY** (never occupied since initialization), **LIVE** (contains a key and value), or **DELETED** (a tombstone). These tags are not reserved sensor values; key 0 and value 0 remain legal. Use a fixed-size table; never allocate or evict implicitly.
+
+| Operation | Algorithm contract |
+| --- | --- |
+| Look up | Probe at most 5 slots; stop at matching LIVE key or EMPTY; skip DELETED. If no match after the entire table, report NOT_FOUND. |
+| Delete | Locate the key, change LIVE to DELETED and decrement live count. Missing keys leave the table unchanged. Do not change the slot to EMPTY. |
+| Insert or update | Remember the first DELETED index but continue searching for the key. If found, update its value without changing live count. On reaching EMPTY, insert into the remembered tombstone if present, otherwise the EMPTY slot. If all slots were probed without a match, reuse a remembered tombstone; otherwise return FULL without modifying anything. |
+
+**Worked trace with a wrap and no EMPTY slot.** Insert (key,value) pairs (4,4), (9,9), (14,14), (19,19), (24,24), in that order. All home indices are 4. D denotes DELETED.
+
+| Step | Slot 0 | Slot 1 | Slot 2 | Slot 3 | Slot 4 | Live count |
+| --- | --- | --- | --- | --- | --- | ---: |
+| Fill | 9:9 | 14:14 | 19:19 | 24:24 | 4:4 | 5 |
+| Delete 9 | D | 14:14 | 19:19 | 24:24 | 4:4 | 4 |
+| Put 14:140 | D | 14:140 | 19:19 | 24:24 | 4:4 | 4 |
+| Put 29:290 | 29:290 | 14:140 | 19:19 | 24:24 | 4:4 | 5 |
+
+Updating 14 probes 4, 0, 1; immediately inserting into tombstone 0 would create a duplicate 14. Inserting 29 probes 4, 0, 1, 2, 3, finds no match and reuses slot 0. In a full live table, updating an existing key is still possible; only insertion of a new key fails. If deletion had changed slot 0 to EMPTY, a lookup of 14 would incorrectly stop there. Valid EMPTY is a stopping point because no existing key could have passed it during insertion; a tombstone preserves that search path.
+
+**Invariants and complexity.** Each live key appears exactly once and can be found from its home index before any EMPTY slot. Live count equals the number of LIVE slots. Track tombstone count separately: live load factor can be low while the non-EMPTY fraction is near 1, increasing unsuccessful-search cost. For a table of capacity m, increment a bounded index and wrap it to zero at m, and terminate after at most m probes. This is worst-case O(m) work, even if expected operations under suitable hashing and load assumptions are much faster. Do not infer a target timing guarantee from the bound alone. A rebuild into clean fixed workspace can remove tombstones, but must be explicitly budgeted; for a tiny known key domain consider direct indexing instead. This example is single-owner and single-threaded; concurrent ISR/task access needs a separately verified synchronization contract.
+
+**Independent practice.** Start from the last row. Delete 24, then look up 19, then insert key 34 with value zero. Trace the probes, result status and live count before opening the answer. Also explain why a table with no EMPTY slot must have a probe limit.
+
+<details><summary>Worked answer and implementation checks</summary>
+
+Delete 24 probes 4, 0, 1, 2, 3, marks slot 3 DELETED and leaves four live entries. Looking up 19 probes 4, 0, 1, 2 and finds the unchanged value 19. Inserting 34 probes all five slots, reuses tombstone 3 and restores five live entries; its value 0 is not an error. A missing key cannot rely on eventually hitting EMPTY, so the fifth probe is the last one in this table. Implement this contract with arrays and explicit status values; compare every operation with an independent dictionary, including updated keys, collisions, first and last tombstone, all-DELETED state, capacity one, absent deletion, zero value, full new insert and wrap. Verify unique keys, lookup reachability, no mutation on FULL/NOT_FOUND, and the m-probe bound. Deliberately replace a DELETED slot with EMPTY or stop insertion at the first tombstone; your regression tests should reject both.
+
+</details>
+
+Concepts: [Open Data Structures, Linear Probing](https://opendatastructures.org/ods-cpp/5_2_Linear_Probing.html) and [MIT 6.006 Lecture 10, Open Addressing](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/a7f609148928e4a10653d3f3be03a2b5_MIT6_006F11_lec10.pdf). Both illustrate deletion markers and probing; this fixed-capacity, update-or-insert map uses an original example and an explicit termination rule rather than the textbook's resizing strategy.
+
 ## 6. Trees and priorities
 
 A rooted tree has a root, parents, children, and leaves. Depth is the number of edges from root to node. Height is the maximum number of downward edges (some books use number of nodes; define your convention).
