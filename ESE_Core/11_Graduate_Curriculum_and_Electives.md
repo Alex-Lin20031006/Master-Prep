@@ -390,6 +390,38 @@ Compile a small C program with `cc -S -O0 sample.c` and `cc -S -O2 sample.c`, sa
 
 Read the [LLVM Kaleidoscope tutorial](https://llvm.org/docs/tutorial/) in order: tokenizer, parser/AST, code generation, optimization; it uses C++, so first be comfortable with C++ ownership and compilation. For target calling conventions and memory layout, return to [Computer Architecture](../Computer_Architecture.md).
 
+### 6.6 Read a linker map before debugging startup
+
+A **linker map** describes how output sections and symbols occupy target memory. A variable can need storage in two different places: its initial bytes in nonvolatile flash and its writable runtime bytes in SRAM. In a conventional flash-executing bare-metal MCU image, the **load memory address (LMA)** locates the initialized bytes in the load image, while the **virtual memory address (VMA)** is the address used during execution. "Virtual" here does not imply an MMU or virtual memory operating system.
+
+For example, a used, writable static `uint32_t sample_period_ms = 20;` commonly contributes to `.data`; a used static `uint16_t history[128];` commonly contributes to `.bss`, with 256 zero-initialized bytes. Exact placement depends on compilation, references, optimization and the linker script. In this teaching layout the reset/startup sequence copies the initialized data from flash into SRAM and clears the zero-initialized data before application code relies on them. The [GNU ld LMA reference](https://sourceware.org/binutils/docs/ld/Output-Section-LMA.html) explains `AT` and `AT>`; the [CMSIS-Core 6.3 startup template](https://arm-software.github.io/CMSIS_6/v6.3.0/Core/startup_c_pg.html) illustrates entry from reset through system and C/C++ runtime initialization. Actual startup implementations vary.
+
+**Worked map (hypothetical, not a board dump).** Flash starts at 0x08000000 and has 64 KiB; SRAM starts at 0x20000000 and has 16 KiB. All ranges below are half-open: the start is included, the end is excluded. Assume no additional sections, padding or headers in the memory budget; vectors/startup code are included in the code region.
+
+| Section or reserved area | Flash load range | Runtime range | Size |
+| --- | --- | --- | ---: |
+| Code and vectors | 0x08000000–0x08006000 | same | 24 KiB |
+| Read-only data | 0x08006000–0x08006800 | same | 2 KiB |
+| Initialized writable data | 0x08006800–0x08006980 | 0x20000000–0x20000180 | 384 B |
+| Zero-initialized data | no initialized payload | 0x20000180–0x20001800 | 5,760 B |
+| Reserved heap | none | 0x20001800–0x20002000 | 2 KiB |
+| Unallocated margin | none | 0x20002000–0x20003000 | 4 KiB |
+| Reserved stack | none | 0x20003000–0x20004000 | 4 KiB |
+
+- Flash occupied by load images: 0x6980 = 27,008 B; 38,528 B remains. SRAM reserved: 384 + 5,760 + 2,048 + 4,096 = 12,288 B; 4,096 B remains. Count initialized writable data against both budgets; the zero-initialized data occupies SRAM without a corresponding full flash initialization payload.
+- On reset, copy exactly 384 bytes from 0x08006800 to 0x20000000, then clear exactly 5,760 bytes starting at 0x20000180. The final byte cleared is 0x200017FF, not 0x20001800. The assumed startup must leave the heap/stack regions outside the copy and clear ranges.
+- A forgotten copy may leave the initialized period wrong; a forgotten clear may leave the history nonzero. These failures can originate before `main`, not in the averaging function. Test with nonzero initial SRAM patterns and check the boundaries, not only a debugger session that happens to start from zero.
+- Adding a 5 KiB zero-initialized buffer consumes the 4 KiB margin and exceeds the budget by 1 KiB. A small binary file does not prove SRAM fits. With GNU ld, correctly specified [MEMORY regions](https://sourceware.org/binutils/docs/ld/MEMORY.html) and explicit reservations make static region overflow detectable; a successful link still does not prove the largest runtime stack depth, dynamic heap demand or actual board memory accessibility. Avoid counting a heap or task stack twice if it already lives in a static array within `.bss`.
+
+**Independent check:** instead increase initialized writable data by 512 B and hold all other sizes and the top stack reservation fixed. Derive the new flash image end, zero-initialized data end and spare SRAM. Then inspect a real target's linker map and startup code when a supported MCU toolchain is available. Document the section ranges, alignment, symbols used by startup, toolchain, and evidence from examining initialized and zero-initialized test objects at reset. Do not use the example addresses in a real linker script without checking the part's memory map.
+
+<details>
+<summary>Check your calculation</summary>
+
+Flash image end becomes 0x08006B80; the zero-initialized data ends at 0x20001A00, the reserved heap ends at 0x20002200, and the remaining SRAM before the stack is 0xE00 = 3,584 B. The extra initialized bytes consume 512 B of flash and 512 B of SRAM. If your answer subtracts from only one region, revisit the LMA/VMA distinction.
+
+</details>
+
 ## 7. Scalable systems and datacenter concepts for IoT
 
 The computational scale differs from an MCU, but queueing, throughput, concurrency, measurement, network failure and resource-budget concepts are transferable. Distributed systems add partial failure, clocks, replication and consistency. A device may deliver samples to a gateway, which batches them to a durable store. A distributed system is not simply one fast CPU.
