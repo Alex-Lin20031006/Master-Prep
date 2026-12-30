@@ -693,6 +693,39 @@ Example hypothetical IMU at ±4g with signed 16-bit scale mapped to ±32768 code
 
 If a gyroscope has constant measured bias 0.5 deg/s at true zero, integrating for 60 s yields 30 degrees of false rotation before correction under this model. Averaging doesn't remove the bias; calibration, periodic correction, reference fusion and error characterization matter. See [Wearable Systems](ESE_Core/10_Wearable_Systems_and_Embedded_AI.md) for sensor fusion and motion applications.
 
+#### 12.1.1 Decode signed accelerometer bytes before converting units
+
+A digital sensor can send two bytes per axis even when only part of that word contains measurement bits. **Byte order** tells you which byte has the higher significance; **alignment** tells you where the valid bits are inside the word; **signed encoding** tells you how to interpret the negative values. These are three separate questions. Do not assume that two bytes always mean 16-bit measurement resolution.
+
+A concrete datasheet-reading exercise uses the ST LIS3DH in high-resolution mode, ±2 g full-scale setting and default little-endian register order. [ST AN3308 Rev 3, §§3–4](https://www.st.com/resource/en/application_note/cd00290365-lis3dh-mems-digital-output-motion-sensor-ultra-low-power-high-performance-3-axis-nano-accelerometer-stmicroelectronics.pdf) describes a 12-bit signed value left-aligned inside a 16-bit output word. The [LIS3DH datasheet, Table 4](https://www.st.com/resource/en/datasheet/lis3dh.pdf) lists typical sensitivity 1 mg/digit in this configuration. Here mg means milli-g (acceleration), not milligram (mass). The following bytes are synthetic test vectors, not samples collected from hardware.
+
+1. Assemble the unsigned word from the byte at the low-address register (lo) and byte at the high-address register (hi) under this configured byte order: word = 256 × hi + lo.
+2. Extract the upper 12 bits: u = floor(word / 16), equivalent to shifting the unsigned word right by four. The lower four bits do not belong to the 12-bit measurement.
+3. Decode the 12-bit **two's complement** sign explicitly: if u is below 2048, count = u; otherwise count = u − 4096. The result lies in [−2048, 2047].
+4. Apply the configured sensitivity in the correct units. With the stated typical 1 mg/digit setting, acceleration in g = count / 1000. The digital endpoint codes do not establish the usable physical measurement range or accuracy.
+
+| Low byte | High byte | Assembled word | Extracted 12 bits | Signed count | Nominal g |
+| --- | --- | --- | --- | ---: | ---: |
+| 0x00 | 0x00 | 0x0000 | 0x000 | 0 | 0 |
+| 0x40 | 0x1F | 0x1F40 | 0x1F4 | 500 | +0.500 |
+| 0xC0 | 0xE0 | 0xE0C0 | 0xE0C | −500 | −0.500 |
+| 0xF0 | 0xFF | 0xFFF0 | 0xFFF | −1 | −0.001 |
+| 0xF0 | 0x7F | 0x7FF0 | 0x7FF | 2047 | +2.047 |
+| 0x00 | 0x80 | 0x8000 | 0x800 | −2048 | −2.048 |
+
+**Why this matters in C:** keep the bytes and assembled word unsigned; promote to a sufficiently wide unsigned type (e.g. uint32_t) before shifting the high byte by eight, and explicitly convert the extracted u to a signed type (e.g. int32_t) before subtracting 4096. Avoid interpreting the two bytes by casting a byte-array pointer to a signed integer pointer: this can introduce alignment, aliasing and host-endianness issues. Also avoid depending on conversion of an out-of-range unsigned word to a signed 16-bit integer or a negative signed right shift. These are implementation-defined in the C11/C17 language model; see [WG14 N1570 §§6.3.1.3, 6.5.7](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf). Explicit arithmetic on representable values makes the intended result portable on a target that provides these fixed-width types.
+
+**Independent practice:** low byte 0xA0 and high byte 0xF9. Find the count and nominal acceleration; then calculate the nominal acceleration at ±4 g high-resolution using the datasheet's 2 mg/digit sensitivity. Explain why reading unsigned or swapping the bytes produces a different result. Write your own decoder and test all 4096 possible signed codes by encoding each into a 12-bit field, left-aligning, splitting into bytes and checking exact recovery. Include zero, −1, the sign boundary and positive/negative endpoints. If examining arbitrary words, verify that the four discarded bits do not affect the decoded count. This exercise needs no purchase or sensor connection.
+
+<details>
+<summary>Check the trace</summary>
+
+Word 0xF9A0 → u = 0xF9A = 3994 → count = −102. Nominally −0.102 g at ±2 g; at ±4 g with 2 mg/digit the same code represents −0.204 g. Forgetting sign decoding yields +3994 counts; treating the bytes in the opposite order yields 0xA0F9 → 0xA0F → −1521 counts. Each error can look like a plausible numeric reading rather than a program crash.
+
+</details>
+
+The actual device changes resolution and sensitivity with operating mode; do not apply this particular 12-bit rule to the normal or low-power mode. Use the device's supported coherent output-read mechanism (e.g. LIS3DH block data update and appropriate multibyte read sequence) so the two bytes are not unintentionally taken from different samples; verify the register configuration, data availability, overrun handling, calibration and axis orientation before interpreting a physical measurement. A decoder test demonstrates byte and arithmetic correctness, not the timing, bus integrity, health inference or measurement accuracy of an actual wearable.
+
 #### 12.2 Encoders and speed estimation
 
 **M6.** Suppose decoder reports 1024 counts per revolution, already including chosen x4 quadrature decoding. In 50 ms count change=256. Revolutions/sec=(256/1024)/0.05=5; rpm=300. Never multiply by four again unless the count convention requires it. PPR (pulses/revolution), CPR (counts/revolution), and manufacturer terminology may differ.
