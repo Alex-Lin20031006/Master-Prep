@@ -318,7 +318,33 @@ flowchart LR
     D["Window duration and latency"] -.-> V
 ```
 
-Power spectral density (PSD) describes power per unit bandwidth, for example V^2/Hz. A raw squared FFT magnitude is not automatically a PSD. Record sampling rate, window energy, one-sided/two-sided convention and normalization. Welch averaging uses multiple windowed periodograms to reduce estimator variance, with a resolution trade-off determined by segment size and overlap dependence.
+Power spectral density (PSD) describes mean-square contribution per unit bandwidth, for example V^2/Hz for voltage samples. Converting voltage mean square into electrical power additionally needs a load model. A raw squared FFT magnitude is not automatically a PSD. Record sampling rate, window energy, one-sided/two-sided convention and normalization. Welch averaging uses multiple windowed periodograms to reduce estimator variance, with a resolution trade-off determined by segment size and overlap dependence.
+
+#### 7.2a Worked example: amplitude, PSD and band power are different
+
+Use the unnormalized forward DFT in §7.1. Let N real samples x[n] have a known uniform sampling rate fs, and multiply each by a window w[n]. Define Z[k] as the M-point DFT of these products with trailing zeros if M>N. Here M≥N; the window still has N values.
+
+- Coherent sum S = sum(w[n]), window energy U = sum(w[n]^2), and frequency-bin spacing Δf = fs/M.
+- Two-sided periodogram density P2[k] = |Z[k]|^2/(fs U), assuming fs>0 and U>0.
+- For real samples and a real window, the one-sided PSD P1 contains bins 0 through floor(M/2). Double the power in bins with a distinct negative-frequency partner; keep DC (k=0) and the Nyquist bin (k=M/2, **only when M is even**) unchanged. For odd M the last positive bin still has a partner.
+- Bin contribution to mean square is P1[k] Δf. Summing across the nonredundant bins yields sum(w[n]^2 x[n]^2)/U, by Parseval. This is the window-weighted mean square, not generally the original record's unweighted mean square. The rectangular window w=1 makes it exactly the unweighted mean square.
+- For a sufficiently separated, bin-centered real cosine whose window response from its mirror does not contribute at its peak, estimate peak amplitude by 2|Z[k]|/|S| at an interior bin (undoubled at DC or even-M Nyquist). This requires S≠0 and is not the PSD formula.
+
+In a library, verify normalization, window convention, DFT length and detrending. For example, SciPy's [periodogram](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.periodogram.html) defaults to subtracting the constant mean (detrend='constant'); the following hand calculations deliberately use no detrending. See also its [spectral analysis guide](https://docs.scipy.org/doc/scipy/tutorial/signal.html#spectral-analysis) and [MIT 6.341 Lecture 18](https://ocw.mit.edu/courses/6-341-discrete-time-signal-processing-fall-2005/pages/lecture-notes/) for frequency-domain estimation.
+
+**Trace 1: DC, a tone and Nyquist.** At fs=8 Hz use N=M=4 and x=[3.5, 0.5, -0.5, 0.5] V. This is a 1 V DC level, 2 V peak cosine at 2 Hz, plus 0.5 V peak alternating samples at 4 Hz. With a rectangular window, S=U=4, Δf=2 Hz. The DFT is [4,4,2,4] V under this convention.
+
+| k | Frequency | DFT magnitude squared | One-sided PSD (V²/Hz) | Bin mean square (V²) |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 0 Hz | 16 | 0.5 | 1.0 |
+| 1 | 2 Hz | 16 (and partner 16) | 1.0 | 2.0 |
+| 2 | 4 Hz | 4 | 0.125 | 0.25 |
+
+Total is 3.25 V², which agrees with (3.5²+0.5²+(-0.5)²+0.5²)/4. The RMS voltage is sqrt(3.25)≈1.803 V. Doubling the DC and Nyquist bins would incorrectly give 4.5 V². Removing the mean would instead leave 2.25 V²; that is a different signal definition, not a failure of the transform.
+
+**Trace 2: changing the window changes the density.** At fs=8 Hz use eight samples of a 2 V peak cosine at 2 Hz (no DC). The periodic Hann has S=4 and U=3. Thus Δf=1 Hz, and its one-sided PSD at bins 1, 2, 3 is 1/3, 4/3, 1/3 V²/Hz respectively (other bins zero in exact arithmetic). The central bin has |Z[2]|=4; amplitude correction gives 2×4/4=2 V, whereas summing the three PSD bins times Δf gives 2 V². These are not interchangeable. Equivalent noise bandwidth (ENBW) is fs U/|S|² = 1.5 Hz for this window; changing windows changes noise bandwidth. With the rectangular window the same tone puts all 2 V² in one bin. As a check on the weighted mean-square distinction, applying the four-point periodic Hann [0,0.5,1,0.5] to Trace 1 produces 0.25 V² by the window-weighted formula, not 3.25 V².
+
+**Practice:** independently implement the direct DFT and PSD scaling for small real sequences, then compare to a trusted FFT/periodogram with the matching window, no detrending and same M. A unit impulse [1,0,0] at fs=3 Hz with a rectangular window has one-sided PSD [1/9, 2/9] V²/Hz for M=3: the last bin is not Nyquist. Its sum times 1 Hz is 1/3 V². Verify zero input, constant input, even/odd lengths and this impulse; then repeat with M>N and check the integrated mean square stays unchanged. Reject a zero-energy window or nonfinite input rather than publishing an invalid density. Try deliberately doubling DC or failing to double the last odd-length bin: at least one test must catch the violation. For a wearable inertial feature, document the units (e.g. (m/s²)²/Hz), sampling timestamps, gap policy, window and frequency-band inclusion rule, then compare integrated band features with independent golden vectors. A denser zero-padded plot or synthetic pass does not demonstrate real sensor resolution, target timing, or validated physical measurement.
 
 ### 7.3 Multirate processing and STFT
 
