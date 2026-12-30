@@ -252,7 +252,40 @@ I2C specification defines electrical/transaction requirements and modes. The per
 
 ### Electrical estimate
 
-An RC pull-up with total capacitance 100 pF and resistance 4.7 kΩ has approximate 30%–70% rise time 0.8473 RC≈398 ns for a simple first-order model. Compare to the actual I2C speed mode's permitted timings. Decreasing resistance improves rise time at the cost of more current when low; check each device's sink requirements. See the [power delivery and signal integrity workbook](05_Low_Power_Embedded_Design.md).
+An RC pull-up with total capacitance 100 pF and resistance 4.7 kΩ has approximate 30%–70% rise time 0.8473 RC≈398 ns for a simple first-order model. This is slower than the 300 ns Fast-mode maximum, although it meets the 1000 ns Standard-mode maximum rise-time requirement alone. The actual mode also specifies other electrical and timing limits.
+
+#### Worked D7a: choose a pull-up using both electrical limits
+
+A pull-up resistor does two opposing jobs. When the output transistor releases a line, the resistor charges its capacitance toward the supply. When any device pulls low, the resistor supplies current that the device must sink. A smaller resistor charges faster but is harder to pull low. A larger resistor is easier to pull low but charges slower. Choose a **range**, not a universal “correct” resistor.
+
+| Term | Meaning |
+| --- | --- |
+| Bus capacitance (C_b) | Effective capacitance of one line, including device pins, wiring, board traces, connectors and measurement setup |
+| Rise time (t_r) | Time for the released line to rise from 30% to 70% of its supply in this model |
+| Sink current (I_OL) | Current a device is guaranteed to handle at its specified low output voltage (V_OL) |
+| Effective pull-up resistance (R_p) | Combined parallel pull-ups on that line; treat SDA and SCL separately |
+
+For a first-order RC rise from zero, the time to reach fraction f of the supply is -RC ln(1-f), so the difference between the 70% and 30% threshold times is RC ln(0.7/0.3) ≈ 0.8473 RC. The upper resistance limit is R_max = t_r(max)/(0.8473 C_b). At low voltage the pull-up current is (V_pullup - V_OL)/R_p; to stay within the guaranteed sink capability at the specified V_OL(max), require R_min = (V_pullup(max) - V_OL(max))/I_OL. Use the weakest participating device's guarantees and the appropriate mode. For actual electrical details consult [NXP UM10204 Rev. 7, table 10 and §7.1](https://www.nxp.com/docs/en/user-guide/UM10204.pdf) and [TI SLVA689A, §2](https://www.ti.com/lit/an/slva689a/slva689a.pdf).
+
+**Fictional design:** a 3.3 V ± 0.1 V pull-up rail, worst-case bus capacitance 140 pF per line, Fast-mode 300 ns maximum rise time, all devices guaranteed to sink 3 mA at V_OL ≤ 0.4 V under the stated conditions.
+
+- R_min = (3.4 - 0.4)/0.003 = 1000 Ω.
+- R_max = 300 ns/(0.8473 × 140 pF) ≈ 2529 Ω.
+- With a ±5% resistor tolerance, compare the *lowest* possible resistance with R_min and the *highest* with R_max.
+
+| Nominal resistor | Worst-case rise time | Required sink at 0.4 V, worst case | Result in this model |
+| --- | ---: | ---: | --- |
+| 820 Ω | 102 ns | 3.85 mA | Fails sink guarantee |
+| 2.2 kΩ | 274 ns | 1.44 mA | Passes both checks |
+| 3.3 kΩ | 411 ns | 0.96 mA | Fails rise time |
+| 4.7 kΩ | 585 ns | 0.67 mA | Fails rise time |
+| Two 4.7 kΩ in parallel | 293 ns | 1.34 mA | Passes, with little rise-time margin |
+
+An assembled board may already have pull-ups; adding a breakout module can change the effective resistance, even when its firmware does not change. Two equal 4.7 kΩ pull-ups on one line give 2.35 kΩ nominal, not 9.4 kΩ. The table's current is the current required to hold the line at 0.4 V with maximum supply voltage and minimum resistance, not a measurement of actual average battery current. At a larger 400 pF capacitance and the same other assumptions, R_max ≈ 885 Ω, below R_min: no single passive resistor satisfies both limits. Consider reducing capacitance, a supported slower mode or an appropriately engineered bus arrangement; do not just keep reducing resistance.
+
+**Independent practice and acceptance checks.** Calculate the permitted interval again at 200 pF. Then evaluate a nominal 1.5 kΩ ±5% part, and explain why evaluating only nominal values can give a false pass. Answer: R_max ≈ 1770 Ω; the actual range 1425–1575 Ω stays inside 1000–1770 Ω. Worst-case rise ≈ 267 ns and current ≈ 2.11 mA at 0.4 V. Independently build a small calculator with positive finite input validation and an explicit “no feasible interval” result. Test the boundary, no-overlap case, and parallel combination; test the rise-time and sink-current constraints separately: 820 Ω passes rise time but fails the sink check; 3.3 kΩ does the opposite. Reversing either inequality must break at least one test. For a real board, record device and mode specifications, supply, component tolerance, measured 30%–70% rise and low level on *both* lines with a suitable oscilloscope, and compare with all required electrical/timing limits. A decoded logic-analyzer transaction alone does not establish analog margin. The table is a calculation, not a measured board or validated sensor design.
+
+See the [power delivery and signal integrity workbook](05_Low_Power_Embedded_Design.md).
 
 ## 7. Timer, capture, compare, PWM and scheduling
 
