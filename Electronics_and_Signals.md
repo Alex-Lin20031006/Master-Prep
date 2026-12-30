@@ -207,6 +207,50 @@ Calibration procedure in a safe educational measurement context: define referenc
 
 Example residuals: references 10,20,30; calibrated values 10.2,19.7,30.1. Errors +0.2,−0.3,+0.1; bias average=0; RMSE=sqrt((0.04+0.09+0.01)/3)≈0.216 units. Zero mean error does not mean each reading is correct.
 
+#### 6.1a A calibration is not yet a validation: a board-free review
+
+Continue the fictional M1 temperature conversion. Two reference points fix the line exactly, so obtaining zero error at both fitted points says little about how well the model predicts new readings. Separate the data used to establish the coefficients from observations used to check the result. A **check standard** is an independent reference measurement used to detect bias or changes in the measurement process. See the [NIST handbook on check standards](https://itl.nist.gov/div898/handbook/mpc/section1/mpc12.htm) and [control of linear calibration](https://itl.nist.gov/div898/handbook/mpc/section3/mpc37.htm).
+
+In this simple teaching example the raw code must be an integer in the range 0–4095, the two anchors are 100 counts at 0 °C and 3100 counts at 100 °C, and the declared interpolation domain is deliberately limited to these anchors. The held-out check rows below were invented separately to illustrate residuals; they are not collected data or evidence of physical linearity. Predict temperature as (raw − 100)/30 °C. This is algebraically equivalent to the slope/intercept form, and evaluating relative to the first anchor makes its units and offset easier to see.
+
+| Purpose | Raw count | Independent reference (°C) | Predicted (°C) | Error predicted − reference (°C) |
+| --- | ---: | ---: | ---: | ---: |
+| Fit anchor | 100 | 0.0 | 0.0 | 0.0 |
+| Fit anchor | 3100 | 100.0 | 100.0 | 0.0 |
+| Held-out check | 850 | 24.8 | 25.0 | +0.2 |
+| Held-out check | 1600 | 50.3 | 50.0 | −0.3 |
+| Held-out check | 2350 | 74.9 | 75.0 | +0.1 |
+
+| Statistic on the three held-out checks only | Result | What it tells us |
+| --- | ---: | --- |
+| Mean signed error (bias estimate) | 0.0 °C | Positive and negative errors cancel |
+| Root mean squared error (RMSE) | 0.216 °C | Typical squared-error magnitude of these checks |
+| Maximum absolute error | 0.30 °C | Worst observed check residual, not a general worst-case bound |
+
+If a fictional requirement allows at most 0.25 °C absolute error on **every check**, the dataset fails even though mean signed error is zero and RMSE is below 0.25 °C. Do not declare success just because an aggregate metric looks good. Choose acceptance criteria before inspecting results. A real validation demands adequate independent reference points, repeated measurements over operating conditions, stated reference uncertainty and a justified decision rule (for example, a guard band for uncertainty). A few check points, or a perfect fit on two anchors, cannot establish an uncertainty bound across the whole range. See [NIST uncertainties of calibrated values](https://itl.nist.gov/div898/handbook/mpc/section3/mpc3672.htm).
+
+**Firmware contract for this exercise:** First require a valid acquisition status; next require an integral raw code in the ADC range; only then require the raw count to fall in the documented interpolation domain. Return an explicit status and value; an invalid result has no numeric measurement. Do not silently clamp or extrapolate. A valid endpoint mapping to 0 °C is not an error. A device may signal saturation even when the raw code is within the integer range, so inspect its actual validity/status fields separately.
+
+| Input or situation | Expected teaching behavior |
+| --- | --- |
+| 100, status valid | 0 °C, valid |
+| 3100, status valid | 100 °C, valid |
+| 99 or 3101, status valid | Reject: outside calibrated domain |
+| −1 or 4096 | Reject: outside ADC code range |
+| 1600, status invalid or saturated | Reject: acquisition invalid |
+| Identical raw anchors | Reject calibration: no nonzero count interval |
+| Nonfinite reference, or endpoints implying an unusable zero slope | Reject calibration rather than silently use it |
+
+**Independent implementation exercise:**
+
+1. Trace 100, 850, 1600, 2350 and 3100 by hand, then implement the conversion and return the status separately from the value. Include units in variable names. The integer raw interval and calibrated physical interval are different requirements.
+2. Write tests from the table first. Compare every integer from 100 through 3100 with an independently evaluated rational reference (raw − 100) × 100 / 3000. In C, make intermediate arithmetic wide enough and specify rounding if using fixed point; never rely on implicit integer truncation.
+3. Test a second fictional sensor with the same raw anchors but reversed references (100 and 0 °C). A negative slope is not necessarily invalid; reject it only if your actual sensor contract requires an increasing response.
+4. Recompute bias, RMSE and maximum absolute error from the held-out rows, and write a regression check that fails for the 0.25 °C per-point criterion. Show that accidentally averaging the signed residuals alone would have incorrectly accepted the example.
+5. Keep sensor identity, calibration version, raw and converted values, timestamps, reference uncertainty and operating conditions in a report. If you later use real hardware, collect independent reference observations and repeat at different conditions under appropriate supervision, rather than claiming the simulated residuals as measured accuracy.
+
+The competency target is to distinguish **raw code**, **calibration model**, **validation residual**, **measurement uncertainty**, and **acceptance criterion** in both code and a clear engineering explanation. The numeric table is a model verification exercise, not a certified calibration or validation of a physiological sensor.
+
 #### 6.2 Error budgets
 
 **M2.** Independent zero-mean random uncertainties σ1=0.2 °C, σ2=0.3 °C. Combined standard deviation sqrt(0.2²+0.3²)=0.3606 °C under those assumptions. Treating the same numbers as worst-case magnitudes aligned in sign, a conservative bound is 0.5 °C. Correlations change the variance calculation:
