@@ -24,7 +24,7 @@ A low instantaneous power reading does not guarantee long battery life. The time
 | ESR | Equivalent series resistance | Causes immediate voltage drop during current step |
 | Brownout | Supply falls below reliable operating range | May trigger reset |
 
-Power P = VI. Energy E = integral of P over time. Under constant voltage, charge Q = integral of current over time. One mAh equals 3.6 coulombs. mAh describes charge rather than energy, so comparing batteries at different voltages solely by mAh is misleading.
+Power P = VI. Energy E = integral of P over time. Charge Q = integral of current over time, even if voltage varies. One mAh equals 3.6 coulombs. mAh describes charge rather than energy, so comparing batteries at different voltages solely by mAh is misleading.
 
 ```mermaid
 flowchart LR
@@ -122,6 +122,109 @@ An illustrative buck with 90% efficiency at the same operating point requires Pi
 ### Power-domain example
 
 A 3.0 V sensor rail draws 2 mA and a 1.8 V processing rail draws 5 mA. The load power is 6 mW + 9 mW = 15 mW, not a current of 7 mA that can be multiplied by an arbitrary voltage. If the combined conversion is modeled as 80% efficient and the battery is at 3.7 V, battery input current ≈ 15 mW/(0.8×3.7 V)=5.07 mA, before separate omitted losses.
+
+### Worked L6a: separate the battery-side current from the load-side current
+
+Suppose a fictional wearable runs a 3.0 V load from a 3.7 V battery with a switching regulator. It consumes 10 mA for 10 ms and 20 µA for 990 ms. An external battery-side circuit draws another 5 µA continuously. These are invented numbers for learning, not a particular product or datasheet.
+
+The converter's **total efficiency** eta = Pout/Pin includes its internal operating losses at the specified input voltage, load and operating mode. For a nonzero load, calculate battery input current as:
+
+- Pout (mW) = Vout (V) × Iout (mA).
+- Iin (mA) = Pout / (eta × Vin).
+- Ibat (mA) = Iin + other current drawn directly from the battery.
+
+Never add the converter's quiescent current again when using a total efficiency curve already accounting for it. At zero output load, the usual efficiency ratio cannot determine the supply current; use the corresponding specified or measured no-load input current instead. Distinguish shutdown current from enabled no-load current. See [TI SLVA740A, Selecting a DC/DC Converter for Maximum Battery Life in Pulsed-Load Applications](https://www.ti.com/lit/an/slva740a/slva740a.pdf) and [TI's discussion of switching vs nonswitching quiescent current](https://www.ti.com/document-viewer/lit/html/SSZT118/GUID-F94006BD-D988-4D54-9FEA-AE291C53A9C4).
+
+| State | Duration | Load power | Total converter efficiency | Battery-side current including 5 µA |
+| --- | ---: | ---: | ---: | ---: |
+| Active | 10 ms | 30 mW | 0.90 | 9.014009 mA |
+| Sleep | 990 ms | 0.060 mW | 0.50 | 0.037432 mA |
+
+An unweighted mean of the two efficiencies is not a suitable conversion factor for this workload. Calculate each state's current first, then average current with the duration weights. Average battery current is about 127.198 µA. A **hypothetical usable** battery charge of 120 mAh would yield 120 / 0.127198 / 24 ≈ 39.31 days under a constant battery voltage and repeated deterministic duty cycle. This is not predicted runtime for a real cell.
+
+The external circuit's 5 µA appears in both states because it is on continuously, but is counted only once in any given state. If real rail loads overlap, sum power at the appropriate voltages before converting or model each conversion path once. Include wake/transient intervals and retries instead of assuming they are free. When voltage varies significantly, integrate battery-side power or charge over the actual trajectory rather than using a single nominal operating point.
+
+```python
+from math import fsum, isfinite, isclose
+
+def battery_current_ma(vin_v, load_mw, efficiency, idle_ma, direct_ma):
+    # efficiency is total converter efficiency for a nonzero load.
+    if not all(isfinite(x) for x in (vin_v, load_mw, idle_ma, direct_ma)):
+        raise ValueError("nonfinite input")
+    if vin_v <= 0 or min(load_mw, idle_ma, direct_ma) < 0:
+        raise ValueError("invalid voltage, power or current")
+    if load_mw == 0:
+        if efficiency is not None:
+            raise ValueError("use no-load current, not efficiency at zero load")
+        return idle_ma + direct_ma
+    if idle_ma != 0:
+        raise ValueError("do not add converter idle current to total efficiency")
+    if efficiency is None or not isfinite(efficiency) or not 0 < efficiency <= 1:
+        raise ValueError("invalid total efficiency")
+    return load_mw / (efficiency * vin_v) + direct_ma
+
+def mean_current_ma(states, period_ms):
+    # Each state is (duration_ms, battery_current_ma).
+    if not isfinite(period_ms) or period_ms <= 0:
+        raise ValueError("invalid period")
+    if not states or any(not isfinite(t) or not isfinite(i) or t < 0 or i < 0
+                         for t, i in states):
+        raise ValueError("invalid state")
+    if not isclose(fsum(t for t, _ in states), period_ms, rel_tol=0, abs_tol=1e-9):
+        raise ValueError("state durations must cover the whole period")
+    return fsum(t * i for t, i in states) / period_ms
+
+def check(ok):
+    if not ok:
+        raise RuntimeError("power budget check failed")
+
+def rejects(fn, *args):
+    try:
+        fn(*args)
+    except ValueError:
+        return True
+    return False
+
+# Fictional rail: 3 V, plus 5 uA of external battery-side load.
+active = battery_current_ma(3.7, 3 * 10, 0.90, 0, 0.005)
+sleep = battery_current_ma(3.7, 3 * 0.020, 0.50, 0, 0.005)
+mean = mean_current_ma([(10, active), (990, sleep)], 1000)
+# Independently derived exact-rational reference for the chosen numbers.
+from fractions import Fraction as F
+expected = (F(10, 1000) * (F(30) / (F(9, 10) * F(37, 10)))
+            + F(990, 1000) * (F(3, 50) / (F(1, 2) * F(37, 10)))
+            + F(1, 200))
+check(isclose(mean, float(expected), rel_tol=1e-12))
+check(isclose(battery_current_ma(3.7, 0, None, 0.003, 0.005), 0.008))
+check(mean_current_ma([(0, 100), (1000, 2)], 1000) == 2)
+for args in [
+    (0, 30, 0.9, 0, 0), (3.7, -30, 0.9, 0, 0),
+    (3.7, 30, 0, 0, 0), (3.7, 30, 1.1, 0, 0),
+    (3.7, 30, float("nan"), 0, 0), (3.7, float("inf"), 0.9, 0, 0),
+    (3.7, 30, 0.9, 0.003, 0), (3.7, 0, 0.9, 0, 0),
+]:
+    check(rejects(battery_current_ma, *args))
+for states, period in [([], 1000), ([(999, 1)], 1000),
+                       ([(1000, -1)], 1000), ([(1000, 1)], 0),
+                       ([(float("nan"), 1)], 1000)]:
+    check(rejects(mean_current_ma, states, period))
+
+print(f"Active: {active:.6f} mA; sleep: {sleep:.6f} mA")
+print(f"Mean: {mean * 1000:.3f} uA; ideal runtime: {120 / mean / 24:.2f} days")
+print("PASS: 16 power budget checks")
+```
+
+The code checks a hand-derived rational reference, no-load behavior, zero-duration state, positive period, exact period coverage within a small floating-point tolerance, nonfinite inputs and invalid efficiencies. It is an educational model for ordinary finite engineering values, not a general solver for arbitrary extreme floating-point inputs or a battery electrochemical model.
+
+#### Independent learning exercise: battery-budget review
+
+1. **Trace units:** Convert 20 µA to mA; compute the two output powers; reconstruct battery current in each row with a calculator. If units do not cancel, stop and correct them.
+2. **Build a separate implementation:** Add a third state for a wake-up or retry lasting 2 ms. Keep the 1 s total by subtracting 2 ms from sleep. State your assumed current; do not reuse a load-side current directly as battery current.
+3. **Test and debug:** Recompute the result independently, reject a 1001 ms state table, and intentionally omit efficiency to observe a failed test. Also try replacing the converter with a real part's specified operating-point curves; avoid mixing a total-efficiency model and separate converter loss terms.
+4. **Evaluate tradeoffs:** Compare changes to the active duration, sleep current, and voltage. Report energy per successful report as well as theoretical runtime. State which assumptions need hardware evidence.
+5. **When a board is available:** Compare a separately measured battery-side current trace to the model using an appropriate current-profiling instrument. Record the rail, sample rate, instrument range, observation interval, firmware version and operating conditions. Peak current, average current and absorbed charge are different measurements; consult the [Nordic PPK2 guide](https://docs.nordicsemi.com/r/bundle/ug_ppk2/page/ug/ppk/ppk_user_guide_intro.html) for an example of current profiling. The program above does not collect any measurements.
+
+A useful competency checkpoint is the ability to explain why mAh from the battery cannot be divided by a load-side average over a different rail, produce an independently checked budget with units, and identify precisely what data are missing before estimating practical runtime.
 
 ## 4. Transients, decoupling and power integrity
 
