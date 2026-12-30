@@ -232,6 +232,95 @@ Average = 75.2. When i becomes 5, i < count is false. An accidental i <= count r
 
 A program that receives interactive data must also validate the conversion from text. A stronger approach than atoi is fgets followed by strtol, checking the end pointer, range, and conversion errors. Check any stream read failure, and decide how to handle an incomplete line. Successful parsing of an integer does not mean that the integer is legal for an array length.
 
+### From text to a validated value: string, pointer and status
+
+A keyboard or serial text input is not already a numerical sample. Separate **framing** (obtaining exactly one complete input record), **parsing** (converting its characters), and **validation** (checking the application-specific legal range). This separation also makes the conversion testable without a keyboard or device.
+
+| Expression | What it tells you |
+| --- | --- |
+| `fgets(line, sizeof line, stdin)` | For an actual array whose size fits the function's `int` argument, reads bounded text and retains a newline if one was read. Check the result before using the array. |
+| `strtol(line, &end, 10)` | Converts an initial decimal integer and writes the stopping address into the pointer variable `end`. |
+| `end == line` | No integer was converted. A returned value of zero alone does not establish an error. |
+| `*end` | The character where conversion stopped, not the parsed number. |
+| `errno == ERANGE` | The converted value was outside the range of `long`; clear `errno` before the call. |
+| A later bounds check | Enforces the application's domain before narrowing the type or accessing an array. |
+
+**Pointer trace.** For the string `"12x"`, `strtol` returns 12 and `end` points to the character `'x'`. For `"12\n"`, it points to the newline; for `"12"`, to the null terminator. A function returning a boolean status and writing through an `int *out` lets a valid zero be distinguished from a failure. Only change the output on success.
+
+**Worked example C2a — parse a 12-bit ADC code from a complete text record.** Our teaching contract allows 0 through 4095, accepts leading whitespace and an optional sign according to `strtol`, and rejects extra characters after the number except one final newline. The input must be a valid null-terminated string; this isn't a binary packet parser. The 12-bit code range is an illustrative ADC specification, not a statement about every ADC.
+
+```c
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Accept one decimal ADC code in [0, 4095]. On failure, leave out unchanged. */
+static bool parse_adc(const char *text, int *out) {
+    if (text == NULL || out == NULL) {
+        return false;
+    }
+    /* A newline, if present, must end this single logical line. */
+    const char *newline = strchr(text, '\n');
+    if (newline != NULL && newline[1] != '\0') {
+        return false;
+    }
+
+    char *end;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+
+    if (end == text || errno == ERANGE || value < 0 || value > 4095) {
+        return false;
+    }
+    if (*end == '\n') {
+        ++end;
+    }
+    if (*end != '\0') {
+        return false;
+    }
+
+    *out = (int)value; /* Safe: the checked range fits int. */
+    return true;
+}
+
+/* Checks remain active in release builds compiled with -DNDEBUG. */
+static void require(bool condition) {
+    if (!condition) {
+        fputs("FAIL: ADC parser\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+}
+
+int main(void) {
+    int code = -1;
+    require(parse_adc("0", &code) && code == 0);
+    require(parse_adc("4095\n", &code) && code == 4095);
+    require(parse_adc("  +42", &code) && code == 42);
+    require(!parse_adc("12x", &code) && code == 42);
+    require(!parse_adc("12\n34", &code) && code == 42);
+    require(!parse_adc("12 ", &code) && code == 42);
+    require(!parse_adc("", &code) && code == 42);
+    require(!parse_adc("abc", &code) && code == 42);
+    require(!parse_adc("-1", &code) && code == 42);
+    require(!parse_adc("4096", &code) && code == 42);
+    require(!parse_adc("999999999999999999999999999999", &code) && code == 42);
+    require(!parse_adc(NULL, &code) && code == 42);
+    require(!parse_adc("12", NULL));
+    puts("PASS: ADC parser (13 checks)");
+    return 0;
+}
+```
+
+Compile the standalone example with `cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror parse_adc.c -o parse_adc` and run it. On the host, GCC 14.2.0 passed all 13 checks in the normal, optimized `-DNDEBUG`, and undefined-behavior sanitizer builds (December 30, 2026). These tests do not validate real ADC readings or device I/O.
+
+**Framing with `fgets`.** Reading into a fixed buffer limits bytes, but it does not guarantee that an entire input line fits. For a simple, text-only, newline-delimited interactive stream, inspect the returned line for a newline; if absent and EOF is not confirmed, reject the incomplete record and consume remaining characters through the next newline or EOF before attempting another parse. This conservative policy may reject a record whose last character exactly fills the buffer. Use `ferror` to distinguish I/O failure from normal EOF and report or stop appropriately. Treat EOF after a short, complete final record according to the documented protocol. An untrusted binary source that can contain embedded NUL bytes needs explicit length-aware framing instead of these C-string checks.
+
+**Exercise.** Before running this code, predict whether each string is valid and what happens to `out` if it is initialized to 42: `"0"`, `"4095\n"`, `"4096"`, `"12x"` and `""`. Next, design a test for an overlong input line and confirm that it cannot be partially accepted as a valid sample.
+
+Technical basis: [WG14 N1570 C committee draft](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf), sections 7.21.7.2 (fgets) and 7.22.1.4 (strtol). The original example uses these portable C interfaces and was compiled in C17 mode; the cited document is a C11 committee draft, not a newly published C17 standard.
+
 ### Guided practice
 
 1. Predict valid_count(-1,5), valid_count(0,5), valid_count(5,5), valid_count(6,5).
