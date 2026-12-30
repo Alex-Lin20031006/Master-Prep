@@ -222,6 +222,46 @@ Before testing, record firmware revision, board revision, compiler and flags, cl
 
 **Worked case.** For five sample latencies in ms [1,2,2,3,12], mean=4, median=2, maximum=12. A deadline of 5 ms is violated once: 20% in this five-sample experiment. Do not claim a 20% population failure rate from such a tiny dataset. A p99 estimate from limited samples may be misleading; disclose the percentile method and sample count.
 
+### 6.1 Zero failures does not mean zero risk
+
+Suppose you are validating whether a wearable logger misses a 5 ms processing deadline. Define a trial before measuring: one scheduled acquisition and its processing result, under a specified workload, within the stated deadline. If a scheduled acquisition produces no record, account for that failure instead of removing it from the denominator. An invalid timing measurement is a separate test-quality problem; report it and state how it was handled.
+
+**Observed rate versus underlying probability.** Zero missed deadlines among 100 trials means the observed miss fraction is 0/100. It is compatible with a small but nonzero underlying probability of failure. If the trials are independent, identically distributed Bernoulli trials (each has two outcomes, the same fixed failure probability p, and does not affect the next), the probability of observing no failures is
+
+$P(X=0\mid p)=(1-p)^n.$
+
+For a fixed number of trials n > 0 and zero observed failures, invert this probability at a one-sided significance level alpha. In a 95% one-sided confidence procedure, alpha = 0.05:
+
+$p_{\mathrm{upper}}=1-\alpha^{1/n},\qquad p_{\mathrm{upper}}\approx\frac{3}{n}\quad(95\%,\ n\text{ large}).$
+
+The approximation follows from -ln(0.05) being close to 3. A frequentist confidence bound is a procedure with a specified long-run coverage under its model, not a 95% posterior probability that this particular device's fixed unknown p lies below the computed value. For exact binomial limits and the model, see [NIST Technical Note 2119, Estimating Instrument Performance](https://nvlpubs.nist.gov/nistpubs/TechnicalNotes/NIST.TN.2119.pdf) and [NIST Dataplot exact binomial confidence limits](https://www.itl.nist.gov/div898/software/dataplot/refman2/auxillar/exacbici.htm). The equation here is the special zero-failure case, not a formula for nonzero failures.
+
+| Independent trials with zero failures | Observed fraction | Exact 95% one-sided upper bound |
+| ---: | ---: | ---: |
+| 10 | 0/10 | 25.8866% |
+| 100 | 0/100 | 2.9513% |
+| 1,000 | 0/1,000 | 0.2991% |
+| 2,995 | 0/2,995 | 0.09997% |
+
+**Design the experiment before collecting data.** For a hypothetical requirement p <= 0.001 (0.1% miss probability), plan a fixed sample size such that the bound would be at most 0.001 if no failures occur:
+
+$n_{\min}=\left\lceil\frac{\ln(0.05)}{\ln(1-0.001)}\right\rceil=2995.$
+
+At n=2,994 and p=0.001, the probability of zero failures is about 0.0500117, just above 0.05. At n=2,995 it is about 0.0499617. This checks both the chosen n and that one fewer trial does not meet the criterion. If failures occur, use an appropriate general one-sided binomial method or the predeclared acceptance rule; do not keep testing, discarding failures or changing the sample size until a desired answer appears.
+
+| Type of evidence | Justified conclusion |
+| --- | --- |
+| 4,372 deterministic sequence/capacity cases in Section 3 | Agreement for the enumerated model cases; **not** a random sample of field use |
+| 1,000 repeated runs of an identical input/board state | Repeatability in that setup; independence/representativeness not established |
+| 2,995 genuinely independent representative trials, zero misses | Hypothetical 95% upper bound of 0.09997% under the stated binomial model |
+| Long continuous trace with correlated failures | Report raw misses, run lengths and context; independent-trial bound may be inappropriate |
+
+In embedded work, samples within one run share power levels, temperature, interrupt bursts, data patterns and device state. Some failures cluster. Define meaningful independent experimental units, such as independently initialized runs with representative workloads where suitable. If the unit is a run, its failure probability is per run, not per sample. Do not turn many correlated records from one session into thousands of independent devices or sessions. A field reliability claim also needs representative conditions and device variability. A deterministic deadline or WCET guarantee requires separate reasoning and target evidence; a statistical bound does not replace it.
+
+**Independent practice:** derive the bound for 50 zero-failure trials (about 5.8155%). Compute the minimum fixed n for 1% at 95% (299), then check n-1 and n by evaluating the zero-failure probabilities. Implement the arithmetic in a host script using numerically stable logarithm/exponential differences for large n; reject n <= 0 and invalid alpha. Check the closed-form answer with a simple bisection search on (1-p)^n. Next design a workload matrix with normal load, queue saturation, startup and recovery; report each stratum separately if the probability model differs. If tempted to use deterministic unit-test counts as independent failure data, return to the layered testing table in Section 4. Save the trial definition, failure criterion, denominator, assumptions, raw event log, and exact analysis version. Use real observed counts only when you have run the experiment.
+
+### 6.2 Energy and performance trade-offs
+
 **Energy example.** Constant 3.3 V and 2 mA for 10 s consumes 3.3 × 0.002 × 10=0.066 J under the assumed rail conditions. Real energy is the integral of voltage times current over time. A regulator and battery change the relationship between load-side energy and battery-side energy; record where measurement occurred.
 
 For algorithm A mean 10 ms, algorithm B mean 8 ms with maximum 40 ms, deadline 20 ms, B cannot automatically be considered preferable. Compare the full latency distribution, deadline miss count, input distribution, and evidence about worst-case execution time. For a wearable algorithm include accuracy, per-inference energy, RAM, and response latency. An observed maximum or percentile is not a formal WCET bound.
