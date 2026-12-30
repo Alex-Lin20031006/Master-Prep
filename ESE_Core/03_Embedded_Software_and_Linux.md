@@ -518,20 +518,102 @@ sequenceDiagram
 
 Follow target-specific register semantics and documented ISR-safe APIs. FreeRTOS provides designated FromISR functions and requires observing port interrupt-priority restrictions. A waking operation may request a context switch according to port requirements. An ISR cannot wait on a normal task mutex. Avoid expensive formatting, arbitrary delay functions and unbounded retries in interrupt context.
 
-### Periodic task pattern
+### Periodic task pattern: fixed phase, release drift and missed samples
+
+A **relative delay** begins after the current work finishes. An **absolute periodic release** follows a grid, such as 0, 10, 20, 30 ms, even when different iterations take different amounts of time. The intended phase is the time grid's origin, not the last observed execution time. A timer expiration makes a task eligible to run; it does not guarantee immediate dispatch.
+
+For an illustrative wearable sensor sampling worker, suppose the period is 10 ms and successive jobs take 3, 10, 12 and 2 ms, with no other tasks or overhead in this model. A naive 10 ms delay after each job would start jobs at 0, 13, 33 and 55 ms. Instead, implement a precisely defined **skip-past-releases** policy: execute at the first scheduled grid point at or after the last job finishes. Discard grid releases strictly before that finish time, record how many were discarded, and keep the original phase.
+
+| Job | Release (ms) | Work (ms) | Finish (ms) | Next grid release (ms) | Skipped releases |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 0 | 3 | 3 | 10 | none |
+| 2 | 10 | 10 | 20 | 20 | none |
+| 3 | 20 | 12 | 32 | 40 | 30 |
+| 4 | 40 | 2 | 42 | 50 | none |
+
+Completion **exactly** on the next release does not require skipping it in this zero-overhead teaching model. If D=T=10 ms, job 3 has also missed its own deadline; a skipped future release is a distinct observation from a completed job's deadline miss. If D differs from T, evaluate the job's deadline separately.
 
 ```text
-next_release = monotonic_now()
+release = monotonic_now()       # phase origin
 repeat:
-    next_release += period
+    wait_until(release)        # no wait if already at the release
     do_bounded_work()
-    if now >= next_release:
-        apply defined skip/catch-up/report policy
-    else:
-        wait_until(next_release)
+    finish = monotonic_now()
+    release, skipped = next_slot(release, finish, period)
+    record_missed_releases(skipped)
 ```
 
-This pseudocode separates scheduled absolute release from a relative delay after computation. A wall clock subject to updates is inappropriate for measuring intervals. Use the target's monotonic timer/clock and account for wrap and resolution. Define what an overrun means rather than endlessly catching up on expired work. FreeRTOS delay-until APIs implement periodic scheduling semantics within a configured tick/clock model; review the exact version and behavior under late calls.
+This sketch assumes a job is eligible on its planned release and uses the original schedule for the next slot. A real system must also define what to do if dispatch was late before the job even begins. For a sensor, track the actual acquisition timestamp and sequence gaps, not just the intended time. Do not invent samples to fill gaps. Some applications should queue all events, others skip obsolete work, and safety-critical systems may require an explicit fault action. A skip policy is a requirement choice, not a way to hide deadline failures.
+
+```python
+def next_slot(release, finish, period):
+    # Return next grid time and the number of skipped releases.
+    if any(type(x) is not int for x in (release, finish, period)):
+        raise ValueError("use integral ticks")
+    if release < 0 or finish < release or period <= 0:
+        raise ValueError("invalid time")
+    due = release + period
+    if finish <= due:
+        return due, 0
+    late = finish - due
+    skipped = (late + period - 1) // period  # integer ceiling
+    return due + skipped * period, skipped
+
+def trace_absolute(durations, period):
+    release = 0
+    rows = []
+    for duration in durations:
+        finish = release + duration
+        following, skipped = next_slot(release, finish, period)
+        rows.append((release, finish, following, skipped))
+        release = following
+    return rows
+
+def check(ok):
+    if not ok:
+        raise RuntimeError("release schedule check failed")
+
+check(trace_absolute([3, 10, 12, 2], 10) ==
+      [(0, 3, 10, 0), (10, 20, 20, 0),
+       (20, 32, 40, 1), (40, 42, 50, 0)])
+check(next_slot(20, 40, 10) == (40, 1))
+check(next_slot(20, 41, 10) == (50, 2))
+
+# Independent slow reference: enumerate grid slots instead of using ceil.
+cases = 0
+for period in range(1, 8):
+    for release in range(8):
+        for duration in range(41):
+            finish = release + duration
+            expected = release + period
+            skipped = 0
+            while expected < finish:
+                expected += period
+                skipped += 1
+            check(next_slot(release, finish, period) == (expected, skipped))
+            cases += 1
+
+for args in [(0, 0, 0), (2, 1, 10), (-1, 1, 2), (0, 2.5, 10)]:
+    try:
+        next_slot(*args)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("invalid time accepted")
+print(f"PASS: {cases} release-grid comparisons and boundary cases")
+```
+
+The reference uses nonnegative, unbounded Python integer ticks and compares ceiling arithmetic to a separate slot-by-slot oracle over 2,296 small combinations. A fixed-width hardware timer can wrap: copying ordinary absolute comparisons directly to a C tick counter is not generally correct. Use the target's wrap-safe time APIs, document range assumptions, and verify wraparound as a separate test.
+
+In FreeRTOS, [vTaskDelay()](https://freertos.org/Documentation/02-Kernel/04-API-references/02-Task-control/01-vTaskDelay) describes blocking relative to the call; [xTaskDelayUntil()](https://www.freertos.org/Documentation/02-Kernel/04-API-references/02-Task-control/03-xTaskDelayUntil) uses the previous scheduled wake time plus a tick increment and can return without delaying if the expected time has passed. Check your installed kernel version and tick configuration. The latter API **does not automatically implement the application skip policy** above, and a return indicating no delay is not by itself proof that a relative deadline was missed (the scheduled wake may have been reached exactly, or the actual deadline may differ). A task can also be ready but delayed by higher-priority activity after an intended wake. Use a monotonic time source rather than a wall clock subject to adjustment.
+
+#### Independent practice: verify timing behavior
+
+- **Trace:** With a 10 ms period, a job released at 20 finishes at 40. Which scheduled releases are lost? Then compare finishing at 41. Explain why the answers differ.
+- **Implement:** Independently write a fixed-phase scheduler model with an explicit skipped-release counter and a separate deadline-miss counter. Include exact equality, multi-period overrun, and a simulated delayed dispatch. Compare against a hand schedule and a slow reference implementation.
+- **Debug:** Deliberately replace the grid origin with the most recent finish time. Demonstrate that regression tests detect drifting phase. Recheck integer-ceiling arithmetic at exact multiples, zero period and invalid time.
+- **Measure only when hardware is available:** Trace scheduled release, actual dispatch, completion and sampled timestamp on an RTOS target. Account for tick resolution, timer wrap, scheduler interference and instrumentation overhead. A finite host trace is not a verified timing guarantee.
+- **Competency check:** Explain (without copying) relative delay versus periodic release, release jitter, skipped releases, response time, deadlines and measurement limitations. State why a wearable's dropped observation must remain visibly missing.
 
 ### Worked R7: bounded queue sizing
 
