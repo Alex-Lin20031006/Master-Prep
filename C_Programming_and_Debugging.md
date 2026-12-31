@@ -759,6 +759,77 @@ ctest --test-dir build --output-on-failure
 
 Use different build directories for different build configurations. CLion profiles are an interface to this build process. Include guards prevent repeated header contents; do not define mutable global storage in every translation unit that includes a header. Use static for file-local functions when they are not part of the public interface.
 
+### A small linker lab: declaration, definition and shared state
+
+When CLion reports an undefined reference or duplicate symbol, rewriting the loop may not fix the problem. A **translation unit** is the C source file after preprocessing, including the headers it incorporates. The compiler can compile each unit independently; the linker subsequently resolves references among the resulting object files. An include guard only prevents repeated header text in one unit. It does not prevent a different source file from including the same header. See the [C11 committee draft N1570](https://open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf), sections 6.2.2 and 6.9, for linkage and definitions (these concepts also apply to C17), and [GCC overall options](https://gcc.gnu.org/onlinedocs/gcc/Overall-Options.html) for the build stages.
+
+Create these three files in an empty practice directory, not in your existing sensor project. A declaration specifies a name and type; a definition provides storage for an object or a body for a function. An object with **external linkage** may be named from several translation units. An object declared `static` at file scope has **internal linkage**, meaning that name denotes an object in its own translation unit.
+
+**counter.h** (public declarations)
+
+```c
+#ifndef COUNTER_H
+#define COUNTER_H
+
+extern unsigned sample_count;
+void record_sample(void);
+
+#endif
+```
+
+**counter.c** (one definition of the shared object, one function body)
+
+```c
+#include "counter.h"
+
+unsigned sample_count = 0;
+
+void record_sample(void)
+{
+    ++sample_count;
+}
+```
+
+**main.c** (caller and a minimal test)
+
+```c
+#include "counter.h"
+#include "counter.h"  /* Deliberately include twice. */
+#include <stdio.h>
+
+int main(void)
+{
+    record_sample();
+    printf("%u\n", sample_count);
+    return sample_count == 1u ? 0 : 1;
+}
+```
+
+Build separately and then link; run from the practice directory. These commands use GCC/Clang-style options; the specific diagnostic wording differs between toolchains.
+
+```sh
+cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Werror -fno-common -c counter.c -o counter.o
+cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -Werror -fno-common -c main.c -o main.o
+cc main.o counter.o -o demo
+./demo
+```
+
+Expected output: 1, exit status 0. The count is initially zero; `record_sample()` changes the same object that `main()` reads. This tiny single-threaded exercise demonstrates linkage, not a recommended lifetime counter for long-running firmware.
+
+| Change (undertake one variant at a time in a copy) | Expected result | Why |
+| --- | --- | --- |
+| Link only main.o | Link failure | The declarations do not supply the missing function/object |
+| Keep extern in the header but delete the object definition in counter.c | Link failure | Both source files compile, but storage has no matching definition |
+| Replace extern declaration with unsigned sample_count = 0; in the header; remove the definition in counter.c | Multiple-definition link failure on the tested toolchain | Each source file now defines the same externally linked name |
+| Use unsigned sample_count; in the header instead; keep the definition removed from counter.c | Multiple-definition link failure with -fno-common | A file-scope tentative definition is not merely an extern declaration |
+| Use static unsigned sample_count = 0; in the header instead; keep the definition removed from counter.c | Builds, prints 0, exit status 1 | Each translation unit has its own independent count |
+
+The last case is a particularly important trap. The counter in counter.c becomes 1, while the counter in main.c stays 0. Adding a header guard to the static version does not make the two objects into one. Legacy compilers may coalesce certain tentative definitions; that is not a portable solution. GCC 10 changed its default to -fno-common specifically to expose these mistakes ([GCC 10 porting guide](https://gcc.gnu.org/gcc-10/porting_to.html)). Also note that `extern unsigned sample_count = 0;` at file scope is a definition because of its initializer; extern by itself is not a universal synonym for declaration-only.
+
+**Independent improvement:** The lab exposes a mutable global solely to make linkage observable. A preferable module hides a single state object using file-scope static in counter.c; replace the public object declaration with an accessor function that returns the count without allowing the caller to assign it. Verify the same behavior through the accessor. If two independent sensors must have independent counts, move the state into a struct and pass a pointer to the chosen instance. Add tests alternating two instances to prove isolation. For an ISR or multiple threads, separately design safe ownership and synchronization; internal linkage provides no concurrency guarantee.
+
+In your CLion/CMake project, list the implementation in a library or executable target and link dependencies explicitly with target_link_libraries. Including a header provides the declarations, not the implementation. Avoid including a .c file as a shortcut. Predict which steps will succeed in each variant, inspect the exact build command and error, and distinguish a compiler error, a linker error and a failing runtime test. The three-file shared version was checked in host GCC 14.2 debug, optimized and UBSan builds; the missing/duplicated definitions and split-state variants failed as predicted. This is not a target linker-script or hardware test.
+
 ### Git and reproducibility
 
 ```mermaid
