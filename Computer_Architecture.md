@@ -631,6 +631,25 @@ flowchart LR
 
 **New exercise:** Four-level hypothetical radix page table with 9 index bits per level and 12-bit offset covers a 48-bit VA region; 512 entries per 4 KiB table if entries are eight bytes. Each page-table level selects the next table or a leaf according to platform rules. In a simplified model with every level uncached and one memory operation per level, a TLB miss may require four translations reads plus the data access. Real processors use caching, huge pages and optimized walkers.
 
+#### 12.1 Address-space identity and stale translations
+
+A virtual address is meaningful within an **address space**: the set of mappings and permissions associated with a process or other memory context. An address-space identifier (**ASID**) can distinguish cached translations from different address spaces. It is not necessarily the process ID; the OS manages these identifiers, and not every processor supports tagged translations.
+
+Consider one hardware thread switching between address spaces, 4 KiB pages, two distinct ASIDs, non-global mappings, and simplified user read/write permissions. The same virtual address `0x4ABC` splits into VPN 4 and offset `0xABC`. Physical page numbers (PPNs) are hexadecimal below.
+
+| Address space | PPN for VPN 4 | Page permission | Read at VA 0x4ABC | Write at VA 0x4ABC |
+| --- | --- | --- | --- | --- |
+| A (ASID 3) | 0x12 | Read + write | 0x12ABC | Allowed at 0x12ABC |
+| B (ASID 9) | 0x34 | Read only | 0x34ABC | Protection fault |
+
+The table gives the translated byte address, not the stored data. Two applications can print the same pointer value while accessing different physical frames; they can also deliberately share a frame. A tagged TLB lookup in this model needs both ASID and VPN, and a hit must still satisfy the requested access permission.
+
+Now suppose the OS changes A's mapping to PPN 0x56, read-only, while an old A translation is cached. Updating the PTE in memory alone does not guarantee that the cached mapping or permissions immediately change. Before the required translation synchronization, a stale entry could still permit a write to 0x12ABC. After the affected translation is synchronized, A's read reaches 0x56ABC, its write faults, and B's mapping remains 0x34ABC. The transition is a teaching trace, not a prediction that all processors always use stale entries.
+
+On an MMU-enabled RISC-V system, privileged software uses `SFENCE.VMA` to coordinate page-table changes with local address translation; the scope depends on its operands and the type of mapping. Other affected harts (hardware execution threads) may also need synchronization, often called a **TLB shootdown**. ASIDs may be reused only with the required translation management; global mappings and page-table hierarchy changes need appropriate scope. A normal application should use OS memory APIs rather than execute a privileged fence, and a data-cache flush or ordinary C `volatile` is not a substitute. Sources: [RISC-V Supervisor-Level ISA v1.13, 20240411 edition](https://docs.riscv.org/reference/isa/v20240411/priv/supervisor.html) and [Linux cache and TLB flushing](https://docs.kernel.org/core-api/cachetlb.html).
+
+**Practice:** Draw two page tables and a small TLB keyed by (ASID, VPN). Trace A read, B read, B write, A remap and synchronization, and A write. Then add an unmapped page and check both addresses at offsets 0 and 4095. Your simulator should agree with a direct page-table lookup after each completed mapping change; deleting the ASID from the cache key or omitting the modeled invalidation should fail at least one test. This simplified single-hardware-thread exercise does not implement real page faults, privileges, global mappings, concurrent page walks or interprocessor ordering. Being able to distinguish translation, permission, and data-cache state is the learning goal.
+
 <a id="arch-07"></a>
 
 ### 13. Multicore: coherence, consistency and synchronization
