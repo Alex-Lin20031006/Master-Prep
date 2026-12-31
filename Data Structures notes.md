@@ -257,6 +257,43 @@ assert binary_search([1, 1, 1], 1) == 0
 
 **D6:** Search 12 in [2,5,9,12,17]. Start [0,5), mid=2, value 9; set lo=3. In [3,5), mid=4, value 17; set hi=4. In [3,4), mid=3, value 12; set hi=3. The interval is empty; confirm a[3]==12. This implementation returns the first matching index because it finds a lower bound; it requires sorted input.
 
+### Search boundaries, repeated keys, and time ranges
+
+A binary search for one matching value is not enough when a sorted sensor log can contain several records with the same timestamp. Suppose a read-only snapshot has timestamps [10, 12, 12, 12, 15, 21] in arbitrary integer time units. We need **insertion points**, which are positions between elements. A position of n is legal even though a[n] is not a valid element.
+
+| Boundary | For an ascending integer array | Interpretation |
+| --- | --- | --- |
+| Lower bound L | First position with value >= x, or n | Number of elements strictly below x |
+| Upper bound U | First position with value > x, or n | Number of elements at most x |
+| Equal range [L,U) | All occurrences of x | Count U−L; absent if L=U |
+
+For x=12, the unchanged array is partitioned into [10], [12,12,12], and [15,21]. L=1 and U=4, so there are three matching records at indices 1, 2, and 3. For x=13 the two boundaries are both 4, so no match; for x=22 they are both 6, so never read a[6]. For x=9 both are 0. For x=21 the boundaries are 5 and 6: the last record is a valid match.
+
+**Why the half-open loop works.** Start lo=0 and hi=n. For lower bound, the already eliminated indices below lo have values strictly below x, and indices at or above hi have values at least x. The interval [lo,hi) contains the indices still to be inspected, while the answer is a boundary between lo and hi, inclusive. While lo<hi, compare the middle element at lo + floor((hi−lo)/2). If the value is below x, set lo=mid+1; otherwise set hi=mid. Either operation reduces hi−lo, so eventually lo=hi, the desired boundary. To compute upper bound, change the test for moving lo to value <= x. The eliminated-prefix and suffix predicates become <= x and > x, respectively.
+
+| Search for 12 | Before [lo,hi) | mid | Value | After [lo,hi) |
+| --- | --- | ---: | ---: | --- |
+| Lower | [0,6) | 3 | 12 | [0,3) |
+| Lower | [0,3) | 1 | 12 | [0,1) |
+| Lower | [0,1) | 0 | 10 | [1,1) |
+| Upper | [0,6) | 3 | 12 | [4,6) |
+| Upper | [4,6) | 5 | 21 | [4,5) |
+| Upper | [4,5) | 4 | 15 | [4,4) |
+
+The original exact-match function above turns a lower bound into a search result only after checking that the index is less than n and the value equals the target. For a half-open timestamp window [start,end), use lower_bound(start) and lower_bound(end); for a closed interval [start,end], use lower_bound(start) and upper_bound(end). Require start<=end in either case. For [12,21), the slice [1,5) contains four records and excludes timestamp 21. For [12,21], it is [1,6), including five records. This avoids computing end+1, which could overflow a fixed-width integer at its maximum.
+
+**Independent practice.** Use [4,4,7,10,10,10,18] and calculate the equal range of 10, the count in [4,10), and the insertion point for 11. Write both boundary functions independently, then compare them with a linear count of values < x and <= x. Include empty, singleton, all-equal, absent between values, outside both ends, and maximum representable key. Make a test that fails if lower bound mistakenly advances on equality. In C, use a compatible index type (such as size_t for a valid array size), avoid a signed sentinel in an unsigned return value, and never read n.
+
+<details><summary>Check your solution</summary>
+
+For 10, L=3 and U=6, so three matching records. For [4,10), the boundaries are 0 and 3, so three records. For 11, both boundaries are 6 and there is no exact match. A search performs O(log n) comparisons and uses O(1) auxiliary state in this iterative random-access array implementation; returning k actual records takes at least O(k) additional work. Inserting into an ordered contiguous array can still take O(n) moves.
+
+</details>
+
+The prerequisite is a stable, nondecreasing sequence under the same comparison used by the search. A physical ring buffer may wrap, and a wrapping device tick counter is not automatically monotone across rollover. Search the logical ordered snapshot with a correct index mapping or first form a sorted snapshot using an explicitly defined time representation. Concurrent writes may invalidate the ordering or length; establish snapshot ownership or synchronization separately. A logarithmic comparison count is not a measured MCU latency. See [Python bisect documentation](https://docs.python.org/3/library/bisect.html) for insertion-point APIs and [WG21 binary search algorithms](https://eel.is/c++draft/alg.binary.search) for comparator/partition assumptions and C++ iterator complexity; C++17 also provides these ordinary lower_bound, upper_bound and equal_range algorithms, though newer draft ranges overloads need later standards.
+
+### Comparing sorting algorithms
+
 | Sort | Main idea | Cost and properties |
 | --- | --- | --- |
 | Insertion | Insert next item into ordered prefix | Worst O(n²), best O(n), can be stable |
