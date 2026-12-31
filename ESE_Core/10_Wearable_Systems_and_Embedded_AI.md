@@ -406,6 +406,56 @@ Accuracy=(TP+TN)/total; precision=TP/(TP+FP); recall=TP/(TP+FN); F1=2×precision
 
 Use synthetic or properly licensed and authorized inputs. Personal data and health-related signals are sensitive; do not publish raw identifiable records in a learning repository. Product validation must go beyond unit tests, and technical metrics are not a clinical claim.
 
+
+### Evaluating a signal-quality gate: accuracy is not availability
+
+A wearable estimator can return a fresh estimate or explicitly decline to report one (**abstention**). A signal-quality gate is a decision about whether to report, not proof that a reported value is correct. A stale value displayed from an earlier window is not a fresh result. Store the timestamp, status and reason for a missing or rejected output as well as the value, rather than representing every failure as zero.
+
+For a fixed schedule of expected windows, count the following separately. Establish the evaluation schedule and reference-validity rules before reviewing the estimator's predictions; do not remove difficult or missing sensor windows from the denominator.
+
+| Quantity | Meaning |
+| --- | --- |
+| N | All expected output windows in the evaluation schedule |
+| R | Windows with a valid independent reference |
+| A | Windows with a fresh estimate accepted by the gate, even if a reference is unavailable |
+| P | Accepted windows with a valid reference |
+| E | Sum of absolute estimation errors in the P paired windows |
+
+**Fresh-output coverage** = A/N; **reference availability** = R/N; **paired coverage among reference-valid windows** = P/R. Conditional mean absolute error (MAE) = E/P. If a denominator is zero, that particular metric is undefined, not zero error or perfect availability. Always retain the counts, and report the units (here, cycles/min). A quality score is an illustrative ranking, not necessarily a calibrated probability.
+
+**Original synthetic example.** All eight equal-duration windows are expected to produce a result. The estimator sometimes produces a candidate and a score q from 0 to 1. Accept a finite candidate with finite q in [0,1] at or above the threshold. Treat missing or nonfinite reference values as unavailable; keep the window in the schedule. A dash is missing, not zero.
+
+| Window | Activity | Reference | Candidate | Quality q |
+| --- | --- | ---: | ---: | ---: |
+| A | Rest | 72 | 73 | 0.9 |
+| B | Rest | 74 | 76 | 0.8 |
+| C | Motion | 80 | 88 | 0.5 |
+| D | Motion | 90 | 70 | 0.2 |
+| E | Motion | 100 | 104 | 0.7 |
+| F | Motion | 105 | — | — |
+| G | Unknown | — | 110 | 0.9 |
+| H | Unknown | — | — | — |
+
+| Gate threshold | N, R, A, P | Fresh coverage | Paired coverage | Conditional MAE |
+| --- | --- | ---: | ---: | ---: |
+| 0.0 (accept all available candidates) | 8, 6, 6, 5 | 75% | 83.3% | (1+2+8+20+4)/5 = 7 |
+| 0.7 | 8, 6, 4, 3 | 50% | 50% | (1+2+4)/3 ≈ 2.33 |
+| 0.9 | 8, 6, 2, 1 | 25% | 16.7% | 1 |
+| 1.0 | 8, 6, 0, 0 | 0% | 0% | Undefined |
+
+At threshold 0.7, G contributes to fresh coverage but cannot contribute to error. F has a reference but no candidate; it still counts toward N and R. H remains in N. The reference availability stays at 6/8=75%. At 0.7, the fresh-output coverage for rest alone is 2/2 versus motion 1/4; overall MAE can look better while the motion use case becomes less useful. This is a **risk–coverage trade-off**, not evidence of better overall sensing. Rejecting a hard window is different from improving its estimate.
+
+**Independent exercise.** Compute all four counts and the metrics at threshold 0.8. Implement one small evaluator using integer counts and a sum of absolute errors; validate missing data, equality at the threshold, NaN/infinity, and the no-reference or no-accepted-window cases. Verify it against the table with an independent calculation. Then create a hypothetical data stream where raising the threshold increases conditional MAE and explain why a quality score does not guarantee that the accepted errors are smaller. Fix thresholds on a development set, not after looking at test errors.
+
+<details><summary>Answer and troubleshooting</summary>
+
+At 0.8, A, B, G are accepted. N=8, R=6, A=3, P=2, E=3; 37.5% fresh coverage, 33.3% paired coverage, conditional MAE=1.5. If the denominator is the number of nonmissing candidates, missing windows disappear and coverage is overstated. If you include G in the MAE denominator, it incorrectly appears to have zero error. A counterexample: two paired estimates with q=0.2 and 0.9, errors 1 and 10 respectively. Their conditional MAE rises from 5.5 to 10 when only the high-score estimate remains.
+
+</details>
+
+**Path to reproducible wearable research.** An independently published dataset, [PhysioNet Wrist PPG During Exercise v1.0.0](https://physionet.org/content/wrist/1.0.0/) ([original dataset paper](https://doi.org/10.3390/data2010001)), includes wrist PPG, motion channels and reference chest ECG beat annotations from eight participants during exercise. Follow its license and citation terms. Use only paired, time-aligned reference windows for calculating error; check the annotations' time origin, sample units, activity groups and alignment rather than matching array indices blindly. The cycling PPG has already undergone offline zero-phase filtering, so do not claim that those records prove a causal on-device filter's latency or raw-signal performance. In a first study, compare a baseline to a motion-aware gate at a common schedule using held-out participants, report coverage and conditional error for each activity and participant, and distinguish offline replay from real-device acquisition and resource measurements. A small dataset cannot establish population-wide or clinical accuracy. A general research precedent for the reject-option trade-off is [SelectiveNet (Geifman and El-Yaniv, 2019)](https://arxiv.org/abs/1901.09192); the table here is a separate synthetic regression evaluation, not an implementation of that model.
+
+
 ## 10. Portfolio progression: a wearable project that grows safely
 
 Each phase is a separately testable capability. Do not describe a planned feature as already implemented.
