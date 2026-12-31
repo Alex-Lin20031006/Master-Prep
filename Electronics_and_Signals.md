@@ -383,6 +383,37 @@ Example design reasoning: want signals below 20 Hz. Sampling at 40 Hz leaves no 
 
 If period is intended to be 10 ms but observed intervals are 9,11,10,15,5 ms, average 10 ms is not enough to describe jitter. Record interval distribution, missing counts and timing source. An FFT computed under uniform sampling assumptions may be misleading with highly irregular timestamps; resampling or methods designed for irregular data may be necessary.
 
+#### 8.1 Design the analog filter from requirements, not from cutoff alone
+
+Imagine an offline, synthetic sensor signal where the wanted frequency band is 0–20 Hz and the ADC samples at 100 samples/s. An unwanted 80 Hz tone folds to 20 Hz, inside the wanted band. Suppose the requirement is at most 1 dB of attenuation at 20 Hz and at least 40 dB at 80 Hz. Here attenuation is a positive number: 40 dB means the output tone amplitude is at most 1/100 of its input amplitude, not 1/40.
+
+The **passband edge** is the highest wanted frequency; the **stopband edge** is the lowest frequency at which the required rejection must hold. The cutoff (−3 dB point) is neither edge automatically. For this example, use an ideal analog unity-DC-gain Butterworth low-pass of integer order N, with cutoff f_c. Its magnitude decreases monotonically; from the [Texas Instruments filter introduction, SNOA224A, Butterworth section](https://www.ti.com/lit/an/snoa224a/snoa224a.pdf) and [Analog Devices AN-945](https://www.analog.com/media/en/technical-documentation/application-notes/532705545AN_945.pdf):
+
+$$|H(f)|=\frac{1}{\sqrt{1+(f/f_c)^{2N}}},\quad A(f)=-20\log_{10}|H(f)|=10\log_{10}(1+(f/f_c)^{2N}).$$
+
+For f_p=20 Hz, f_st=80 Hz, maximum passband loss A_p=1 dB and minimum stopband attenuation A_st=40 dB, solve the two inequalities separately:
+
+$$f_c\ge\frac{f_p}{(10^{A_p/10}-1)^{1/(2N)}},\qquad f_c\le\frac{f_{st}}{(10^{A_{st}/10}-1)^{1/(2N)}}.$$
+
+| Butterworth order N | Minimum cutoff to preserve wanted signal (Hz) | Maximum cutoff to reject 80 Hz (Hz) | Feasible? |
+| ---: | ---: | ---: | --- |
+| 1 | 39.30 | 0.80 | No |
+| 2 | 28.04 | 8.00 | No |
+| 3 | 25.05 | 17.24 | No |
+| 4 | 23.68 | 25.30 | Yes |
+
+With the first-order RC from section 4, raising the cutoff helps the passband but hurts rejection. Lowering it helps rejection but harms the wanted signal. No cutoff can satisfy both specified requirements with one pole. For f_st>f_p>0 and A_st>A_p>0, the minimum order within this filter family is:
+
+$$N_{min}=\left\lceil\frac{\log((10^{A_{st}/10}-1)/(10^{A_p/10}-1))}{2\log(f_{st}/f_p)}\right\rceil.$$
+
+Here the expression before rounding is 3.809, giving N=4. Any consistent logarithm base works.
+
+Choose a nominal f_c=24.5 Hz. The ideal loss at 20 Hz is about 0.782 dB; at 80 Hz it is 41.114 dB. This meets the two illustrative magnitude constraints, not a complete sensor specification.
+
+The first stopband edge relevant to folding into 0–20 Hz is 100−20=80 Hz; components strictly between 50 and 80 Hz can still cause aliases outside that desired band, and the ADC/front end must not overload. Real design needs a full interference/noise budget, headroom, tolerance, amplifier bandwidth, settling and phase/group delay checks. For example, an interferer 100 times larger than the wanted tone can remain comparable after 40 dB rejection. A Butterworth response of order four is not obtained by simply connecting four identical RC stages; section pole locations and loading matter ([Analog Filter Design Demystified](https://www.analog.com/en/resources/technical-articles/analog-filter-design-demystified.html)). See [Analog Devices anti-aliasing filter basics](https://www.analog.com/en/resources/technical-articles/guide-to-antialiasing-filter-basics.html). Digital filtering cannot separate two already-superimposed tones at the same discrete-time frequency.
+
+**Practice:** Use a spreadsheet or a short independent script to sweep cutoff for N=1 through 4, calculate both losses and check the table. Plot 0–150 Hz, label the two constraints and the cutoff, then recompute for a 200 samples/s ADC with the first in-band alias edge now at 180 Hz. Compare filter order, data rate and potential power cost (check: the ideal minimum order becomes 3 if the two magnitude limits stay unchanged). Try an erroneous brick-wall model and show why it falsely reports zero unwanted amplitude. These are steady-state calculations for a fictional input, not measured ADC performance or medical-device accuracy.
+
 ### 9. Discrete-time systems, convolution and spectra
 
 Signals can be studied in time domain (sample values and transients) or frequency domain (periodic components and response). For a linear time-invariant (LTI) system, superposition and time-shift invariance hold. The impulse response h defines output for arbitrary input by convolution:
