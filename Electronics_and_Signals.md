@@ -828,6 +828,40 @@ Discrete PI may be formed as I[k]=I[k−1]+Ki Ts e[k], u[k]=Kp e[k]+I[k] before 
 
 First-order response y(t)=1−e^(−t/τ) has roughly 63.2% rise by τ and 95% by 3τ. The analogy with RC circuit is useful: finite-rate processes cannot change instantly. Real feedback can oscillate, saturate, encounter delay and have nonlinearities. Model stability and physical safety require different evidence. Do not connect this workbook's numerical gains to real equipment.
 
+#### 14.1.1 Why sample interval and numerical integration are different decisions
+
+Consider a **software-only** linearized thermal-like process near a feasible equilibrium. Let x be a normalized deviation from that equilibrium, v the normalized input deviation, and τ > 0 the time constant in seconds. Its teaching model is dx/dt = (v − x)/τ. For this exercise only, ignore input/output limits, disturbances, delays, sensor noise and nonlinear behavior. The model is not a physical-device controller or a recommended gain for equipment.
+
+Suppose the simulated controller measures x at t = kTs, sets v[k] = −K x[k], and holds that input unchanged until the next sample. Here Ts is the controller sample interval, and K ≥ 0 is dimensionless negative-feedback gain in this normalized model. This is called a **zero-order hold**. Solving the first-order differential equation on that interval gives:
+
+- a = exp(−Ts/τ)
+- x[k+1] = a x[k] + (1−a) v[k]
+- With the specified feedback, x[k+1] = p x[k], where p = a − (1−a)K.
+
+The discrete-time **pole** p is a multiplier from one sample to the next. Repeated substitution gives x[k] = p^k x[0]. For this scalar model, asymptotic stability (every initial deviation converges to zero) requires |p| < 1. A negative stable pole alternates the sign of the deviation while decreasing its magnitude, while p = −1 alternates indefinitely. A bounded trace in a limited-duration test does not establish asymptotic stability. See [MIT 6.011, lecture 7](https://ocw.mit.edu/courses/6-011-signals-systems-and-inference-spring-2018/resources/mit6_011s18lec7/) for discrete-time stability, and [MathWorks' zero-order-hold description](https://www.mathworks.com/help/control/ug/continuous-discrete-conversion-methods.html) for exact sampled values with staircase inputs.
+
+**Worked trace:** choose Ts = τ ln 2 so a = 0.5, and x[0] = 0.1. The following values are dimensionless and refer only to this abstract mathematical model.
+
+| K | Exact sampled pole p | x[1] | x[2] | x[3] | Model behavior |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 0.5 | 0.25 | 0.025 | 0.00625 | 0.0015625 | decays without alternating |
+| 2 | −0.5 | −0.05 | 0.025 | −0.0125 | decays with alternating sign |
+| 3 | −1 | −0.1 | 0.1 | −0.1 | no decay |
+| 4 | −1.5 | −0.15 | 0.225 | −0.3375 | magnitude grows |
+
+Now compare this exact held-input model with a single forward Euler approximation over the whole sample interval. Euler approximates x[k+1] = x[k] + Ts(v[k] − x[k])/τ. Its pole becomes p_E = 1 − (Ts/τ)(1+K). At K = 2 in the table, p_E = 1 − 3 ln 2 ≈ −1.07944, which predicts increasing oscillations even though the exact sampled model has p = −0.5. The disagreement comes from integration error, not an experimentally measured instability.
+
+Keep Ts and the command v[k] fixed when refining the plant integration. If you subdivide each held-input interval into m Euler steps of length h = Ts/m without recalculating the controller inside it, the approximation for a becomes (1−h/τ)^m, which tends to exp(−Ts/τ) as m increases. Recomputing v at every smaller step instead changes the controller itself and answers a different question. With K = 2 here, m = 2 gives p approximately −0.7191; increasing m further approaches −0.5.
+
+**Independent check:** Let Ts = τ ln 4, so a = 0.25. Compute the exact poles and classify convergence for K = 1 and K = 2. Then compare the closed-form expression with a numerical plant simulation which holds the controller period constant while separately refining its integration step. Check signs and errors at the sample instants. A simulated saturation can keep a variable within limits even when the unsaturated linear model would diverge; that is a different nonlinear system, not confirmation of the linear pole analysis.
+
+<details>
+<summary>Check the result</summary>
+
+K = 1 gives p = −0.5 (alternating decay); K = 2 gives p = −1.25 (growing magnitude). The exact first-order model and the numerical approximation should approach agreement when the held input is the same and h decreases. A physical thermal or other feedback system needs its own validated dynamics, limits, uncertainty and independent safety analysis; do not apply these illustrative gains to real hardware.
+
+</details>
+
 #### 14.2 Lab D — software-only generic thermal-like process
 
 A normalized first-order plant is modeled by dy/dt=(u−y)/τ with bounded u in [0,1]. The setpoint is temporarily above plant capability, then falls to a reachable value; the observation lasts 20 s. Compare unrestricted integral accumulation and a conditional-integration PI. No actual hardware interaction occurs. Constants are arbitrary for illustration. This lab does not control a motor or other physical device.
