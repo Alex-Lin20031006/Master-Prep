@@ -1028,6 +1028,41 @@ endmodule
 
 Pointers use two-bit wrap; count uses three bits to represent zero through four. Under this contract, simultaneous push/pop when occupancy is 1–3 writes a different slot from the head read. At full, there is no push, so collision semantics are not needed. Finer optimizations may require explicit same-address read/write behavior.
 
+### 10.5a Full-boundary replacement and the memory collision contract
+
+The preceding RTL is an intentionally conservative FIFO. A related but different design can allow a full FIFO to accept an input **if it is also removing its oldest element on the same edge**. This is called full-boundary replacement here. It can improve throughput immediately after a full-state stall, but it changes the interface and creates a memory access corner case. It does not require that empty-state input be passed straight to the output.
+
+Let D be the usable depth and count the pre-edge occupancy. Outside reset, define output valid as count>0; an accepted pop is output valid AND output ready. In the conservative design, input ready is count<D. In the alternative, input ready is (count<D) OR accepted pop. An accepted push is input valid AND input ready in both cases. The arithmetic contract is next_count = count + push − pop, with 0<=next_count<=D. This is a description of booleans and mathematical integers; the RTL count update must use representable intermediate values or a case on push/pop as above.
+
+| Pre-edge state (D=4) | Offers (input valid, output ready) | Conservative (push,pop,next count) | Full-boundary replacement |
+| --- | --- | --- | --- |
+| Empty (0) | 1,1 | 1,0,1 | 1,0,1 |
+| Interior (2) | 1,1 | 1,1,2 | 1,1,2 |
+| Full (4) | 1,0 | 0,0,4 | 0,0,4 |
+| Full (4) | 1,1 | 0,1,3 | 1,1,4 |
+
+Notice that both designs have no empty-to-output bypass. Output valid is low before an edge in the empty state, regardless of input valid. Supporting fall-through at empty is another contract, including a data path from input to output and new backpressure interactions.
+
+**Concrete full-state trace.** At depth four, let rd_ptr=wr_ptr=1 and count=4. Physical storage by index [0,1,2,3] is [D,A,B,C], so the logical FIFO order is A,B,C,D. The producer presents E and the consumer is ready.
+
+| Design / edge | Accepted output | Accepted input | New rd, wr, count | New logical order |
+| --- | --- | --- | --- | --- |
+| Conservative, first edge | A | None (hold E) | 2,1,3 | B,C,D |
+| Conservative, next edge, both still offering | B | E | 3,2,3 | C,D,E |
+| Replacement, first edge | A | E | 2,2,4 | B,C,D,E |
+
+In the replacement case the pop reads **old A** while the push stores E into the same physical slot 1. With ordinary registers and the stated pre-edge sampling model, this is a straightforward old-head transfer; however, a synchronous RAM with registered read latency or a same-address read/write collision requires an explicit implementation contract to obtain that behavior. Do not assume an asynchronous array read maps to block RAM or that a RAM mode automatically exposes the correct old head at the consumer's accepting edge. A write-first/new-data collision could expose E instead of A in an unsuitable implementation, losing or reordering data. The [AMD UG901 RAM modes](https://docs.amd.com/r/en-US/ug901-vivado-synthesis/Block-RAM-Read/Write-Synchronization-Modes) and [collision guidance](https://docs.amd.com/r/en-US/ug901-vivado-synthesis/RW_ADDR_COLLISION) illustrate why device, port arrangement, read latency and collision semantics must be checked together; a registered head/prefetch stage is one possible architecture, with its own valid and occupancy bookkeeping.
+
+The alternative also introduces a combinational dependence of input ready on output ready when full. It may be suitable for a local synchronous interface, but may lengthen a critical path or create a combinational loop when connected to other components. Full AXI interfaces have additional rules; this change alone is not an AXI implementation (see [Arm's AXI4 introduction](https://developer.arm.com/-/media/Arm%20Developer%20Community/PDF/Learn%20the%20Architecture/102202_0100_01_Introduction_to_AMBA_AXI.pdf)). Compare the simpler existing design with an explicitly specified replacement or buffered architecture; neither is automatically preferable. With an always-ready consumer and continuously valid producer, both can sustain one transfer/edge once they have an interior steady state; replacement avoids the extra input stall when already full.
+
+**Independent practice:** A depth-three FIFO is full. Its rd and wr pointers both equal 2, and physical slots [0,1,2] hold [Q,R,P]. With replacement enabled, a ready consumer and an offered S, trace the output, physical storage, new pointers and logical order. Explain why a naturally wrapping two-bit pointer would be wrong for depth three.
+
+<details><summary>Answer and verification checklist</summary>
+
+Deliver P and accept S in the same edge; physical slots become [Q,R,S], both pointers explicitly wrap from 2 to 0, count remains 3 and logical order is Q,R,S. A two-bit counter naturally wraps from 3 to 0, and index 3 is not a valid slot. Use explicit modulo-D wrapping for a non-power-of-two depth; represent count through D inclusive. Test empty/full, simultaneous transfers, repeated wrap, capacity one, non-power-of-two, stalls with stable pending output, and reset as cancellation. Use a reference software queue updated on the accepted pre-edge events: compare each emitted payload, not just count, and assert count and logical content after every edge. Keep a producer's unaccepted valid/payload stable. Inject a new-data-at-full collision bug and a test where count changes during simultaneous push/pop; a good checker catches both. If implementing this optional contract, verify its actual RTL, memory mapping, reset behavior and timing on the selected FPGA; the abstract trace does not establish synthesis, STA or physical operation.
+
+</details>
+
 ### 10.6 CPU and FPGA cooperation
 
 A processor may configure a hardware peripheral via memory-mapped control/status registers and send streams through DMA. Define register access sizes, reset defaults, read side effects, write-one-to-clear semantics, busy/start/done behavior, error reporting and version compatibility. A driver writing start twice must have specified behavior: ignored, error, or queued. Test the software-like transaction sequence in simulation before connecting to a physical bus.
