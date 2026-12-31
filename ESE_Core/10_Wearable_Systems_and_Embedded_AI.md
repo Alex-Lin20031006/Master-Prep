@@ -133,6 +133,42 @@ Two data streams have nominal rates 100 Hz and 50 Hz from different clocks. Resa
 
 Avoid assuming repeated reads are fresh. Check sample indicators, FIFO count, timestamps and sequence policy. If a sensor saturates, do not report the clipped value as a precise measurement outside its valid range; flag validity according to the contract.
 
+### Worked W2a: batch reads do not acquire all samples at the read-completion time
+
+A FIFO can store previously acquired samples until the host retrieves them. A single host timestamp at the end of the transfer describes the arrival of the batch, not each acquisition. Assigning it to every record loses the spacing needed to align another signal or calculate a frequency.
+
+| Term | Meaning |
+| --- | --- |
+| Acquisition time | Defined instant represented by a measurement, e.g., a sample-clock edge |
+| Arrival time | Time the host receives or publishes the data |
+| Anchor | Known association between a sample sequence index and a timestamp in a defined clock domain |
+| Timestamp uncertainty | Bound or estimate of the error in the assigned time |
+| Sample age | Current time minus acquisition time in the same clock domain |
+
+**Teaching model: one uniformly spaced stream.** During one unbroken configuration epoch, nominal period T=10 ms (100 Hz). A hardware-associated event gives a timestamp estimate for sequence k=104 of 1000 ms in the host monotonic clock. Assume its error is at most 0.2 ms, including any event-to-sample mapping error, and every actual interval differs from T by at most 0.01 ms. Sequence numbers represent acquisition slots, not positions in the received byte array. No sequence or clock wrap occurs.
+
+The estimated acquisition time for sequence i is t_hat(i)=t_anchor+(i−k)T. Its absolute error is bounded by e_anchor+|i−k|e_T, where e_anchor bounds the anchor error and e_T bounds the error of each intervening period. A sample before the anchor subtracts intervals; a sample afterward adds them. The bound allows the worst case of errors accumulating in the same direction.
+
+A host finishes reading at 1025 ms, by which time two more samples have arrived since the anchor. Assume every sample in the table is available and read-completion time is exact for this exercise.
+
+| Sequence i | Offset i−104 | Estimated acquisition (ms) | Uncertainty bound (ms) | Estimated age at 1025 ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | −4 | 960 | 0.24 | 65 ms |
+| 101 | −3 | 970 | 0.23 | 55 ms |
+| 102 | −2 | 980 | 0.22 | 45 ms |
+| 103 | −1 | 990 | 0.21 | 35 ms |
+| 104 | 0 | 1000 | 0.20 | 25 ms |
+| 105 | +1 | 1010 | 0.21 | 15 ms |
+| 106 | +2 | 1020 | 0.22 | 5 ms |
+
+The first-to-last acquisition span is 60 ms, even though the seven records are delivered together. Treating 1025 ms as every sample's timestamp would indicate zero intersample interval and hide the oldest record's 65 ms estimated age. Treating the anchor at 1000 ms as if it referred to the last sample would shift every estimated time by −20 ms. If sequence 103 is missing, retain 990 ms as an **unobserved** expected slot; the estimated 102→104 interval is 20 ms, not 10 ms. Do not renumber later samples to conceal a gap.
+
+**The contract matters more than the formula.** An ordinary FIFO-watermark interrupt may occur after conversion, may be coalesced, and may be serviced late. The number of records may change while reading. Only use this anchor model if the event is associated with a known acquisition sequence and a justified timing bound. If all you know is the read-end time, you generally cannot uniquely infer absolute acquisition times without additional latency/clock information. Store separate arrival and acquisition fields, the anchor source and error budget; flag unknown or discontinuous time rather than inventing a precise timestamp. If a sensor clock is converted to a host clock, budget offset, clock-rate and timestamp quantization uncertainty too. On overflow, reset, sample-rate change or uncertain FIFO consumption, follow the device-specific sequence/clock recovery contract; do not extend the same linear model blindly across epochs.
+
+The [ST AN6120 Rev. 1, §7.11 Timestamp correlation](https://www.st.com/resource/en/application_note/an6120-st1vafe6ax-biosensor-with-vafe-vertical-analog-frontend-for-biopotential-signals-and-6axis-imu-inertial-measurement-unit-with-ai-and-sensor-fusion--stmicroelectronics.pdf) discusses sensor timestamp entries, interval-based reconstruction and a hybrid approach, including overrun limits. The fictional interrupt anchor used here is not its documented algorithm. The [Linux IIO buffer API](https://docs.kernel.org/driver-api/iio/buffers.html) accepts a timestamp from its caller when publishing a sample. Inspect the particular driver's timestamp source before equating that timestamp with physical acquisition time.
+
+**Independent practice.** Anchor sequence 20 at 2000 ms, nominal T=12.5 ms, anchor uncertainty 0.1 ms, interval bound 0.025 ms. Received sequences 18,20,21 (19 missing) arrive together at 2020 ms. Estimate each acquisition time, bound and age. Answer: 1975,2000,2012.5 ms; bounds 0.15,0.1,0.125 ms; ages 45,20,7.5 ms, respectively. The missing slot remains at estimated 1987.5 ms. Use a synthetic exact-timestamp generator and independently sum actual intervals forward/backward from the true anchor, then compare every reconstructed timestamp against its bound. Include an anchor in the middle, lost records, arrivals later than the event, early/late periods, duplicate or reversed sequence IDs, and a change of epoch; reject invalid inputs and refuse unavailable anchor associations. Check timestamp arithmetic widths, units and wrap assumptions before porting to C. On real hardware compare captured events and data-ready/FIFO behavior against the reference timing method; the examples establish arithmetic only, not actual clock accuracy or physiological validity.
+
 ### Sampling and aliasing
 
 An ideal band-limited signal with highest frequency B requires sampling above 2B for reconstruction under the sampling-theorem conditions. Practical filters need a guard band before Nyquist. A 60 Hz sinusoid sampled at 100 Hz appears as a 40 Hz alias because f=60 folds around 50 Hz. Digital filtering after sampling cannot recover information already aliased into the band. Check the sensor's actual output data rate, internal filtering and bandwidth rather than assuming a configured sampling rate is the true usable bandwidth.
