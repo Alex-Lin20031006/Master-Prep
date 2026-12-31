@@ -280,6 +280,42 @@ Stable sorting preserves the order of equal-key records. Sorting can make later 
 
 **Worked dynamic-programming example.** For a grid with cell costs [[1,3,1],[1,5,1],[4,2,1]], move only right or down. Let dp[r][c] be min cost to reach that cell including its cost. Fill first row/column by their predecessor; elsewhere add cell cost to min(top,left). The table is [[1,4,5],[2,7,6],[6,8,7]], minimum 7. If you only need the final cost, one row of state may suffice rather than an entire matrix. State compression is a memory trade-off, not a different recurrence.
 
+### Dynamic programming with a bounded memory budget: 0/1 knapsack
+
+A second dynamic programming pattern is useful when the choices compete for one limited resource. Suppose a **simulated** logger may enable optional diagnostic streams. Each has a fixed storage cost in whole allocation units and an arbitrary benefit score. For this exercise, streams are independent and each can be enabled at most once. We want the highest score without exceeding a fixed buffer budget B. Real configurations may have dependencies, variable data rates and hard requirements; this model does not represent those.
+
+This is the **0/1 knapsack** problem: for every item, either choose it once or skip it. Define D(i,b) as the largest total score using the first i items with capacity at most b. Assume positive integer costs w_i, nonnegative integer scores v_i and nonnegative integer B.
+
+- Base case: D(0,b) = 0 for every b; choosing nothing is always allowed.
+- If w_i > b, there is no room for item i: D(i,b) = D(i−1,b).
+- Otherwise compare skipping it with choosing it: D(i,b) = max(D(i−1,b), v_i + D(i−1,b−w_i)).
+
+The two options exhaust all valid subsets. The expression uses the previous row for both options because an item cannot be chosen again. See [MIT 6.006 recitation 19](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/7232b0ff982f501556118a8552654762_MIT6_006S20_r19.pdf) and [Stanford CS161 dynamic programming lecture](https://web.stanford.edu/class/archive/cs/cs161/cs161.1208/Handouts/lecture11-dynamicprogramming.pdf) for the formal recurrence and the difference between single-use and unlimited-use items.
+
+**Worked trace:** B = 5 units. Stream A costs 2 and scores 3, B costs 3 and scores 4, C costs 4 and scores 6. Each entry is the best attainable score for that capacity, not the actual amount of storage used.
+
+| Processed items | b=0 | b=1 | b=2 | b=3 | b=4 | b=5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| None | 0 | 0 | 0 | 0 | 0 | 0 |
+| A | 0 | 0 | 3 | 3 | 3 | 3 |
+| A, B | 0 | 0 | 3 | 4 | 4 | 7 |
+| A, B, C | 0 | 0 | 3 | 4 | 6 | 7 |
+
+For the last cell, skipping C preserves score 7 from A+B. Choosing C gives score 6 plus the previous row's capacity-1 score of 0. Choose A+B, cost 5 and score 7.
+
+**Memory compression:** only the preceding row is used in the recurrence. One implementation keeps two arrays of B+1 scores. To use just one array dp, initialize all B+1 entries to zero. Process items one at a time, visiting capacities from B down to w_i; assign dp[b] = max(dp[b], v_i + dp[b−w_i]). Because w_i is positive and b is decreasing, dp[b−w_i] still holds the previous item's row when read. Visiting capacities upward can instead read an entry modified for the current item, permitting accidental repeated use. For example, with only stream A and a budget of four units, an ascending loop would produce dp[4]=6 by taking A twice; the correct best score is 3.
+
+The time bound is O(nB) under a constant-cost integer operation model and for B≥1; there are B+1 entries. A full table requires O(nB) state, while the one-row score-only version requires O(B) reusable state. This is **pseudo-polynomial** time: it grows with the numeric capacity, not the number of bits needed to represent it. If the maximum capacity is 1024 units and each entry is a four-byte score, the score array itself consumes 4100 bytes (not 4096); other storage is extra. Check the budget bounds before reserving or indexing memory, and check that score sums are representable before adding them. In an unsigned C loop, specify a terminating condition that cannot underflow the index. The final compressed score alone does not recover which streams were selected; store decision information, keep a full table or rerun an appropriate reconstruction procedure if the actual choices are required.
+
+**Independent practice:** increase the budget to six units using the same three items. Compute the final row by hand, identify the selected items, then implement the full table and compressed version independently. Compare both to an exhaustive subset enumeration on tiny inputs. Test zero capacity, no items, a cost greater than the capacity, equal-score choices and the one-item ascending-order counterexample. Do not infer a real logger's data accuracy or worst-case latency from this optimization exercise.
+
+<details>
+<summary>Check your solution</summary>
+
+The final row for capacities 0 through 6 is [0, 0, 3, 4, 6, 7, 9]. The optimal selection at six units is A+C (cost 2+4, score 3+6). Two copies of B are invalid even though they fit the capacity. A brute-force oracle enumerates subsets and filters by total cost, independently of the recurrence; if the compressed result disagrees, check traversal direction, initialization and bounds.
+
+</details>
+
 ## 8. Graphs, graph search and dependencies
 
 A graph has vertices and edges. Edges may be directed or undirected and weighted or unweighted. A general graph may contain cycles. Avoid revisiting already discovered vertices.
