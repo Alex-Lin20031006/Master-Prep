@@ -452,6 +452,26 @@ $$t_{cq,min}+t_{logic,min}\ge t_{hold}$$
 
 **New slack exercise:** period 10 ns, clock-to-Q max 0.6 ns, logic max 7.4 ns, setup 0.5 ns, simplified extra uncertainty 0.3 ns. Required 8.8 ns; modeled setup slack 1.2 ns. Minimum path 0.15+0.12=0.27 ns, hold 0.20 ns, margin 0.07 ns before uncertainty/skew. Actual STA considers clock arrival, uncertainties, constraints, corners and multiple paths. Do not substitute hand estimates for timing reports.
 
+**Worked L19a — Clock skew helps one check and hurts the other.** Even two flip-flops driven by the same clock source can receive an edge at slightly different times. Let launch clock insertion delay be $a$ and capture clock insertion delay be $b$; define signed clock skew $s=b-a$ (positive means capture is later). For one same-frequency, rising-edge, single-cycle path, assume these delays are fixed, the launch and capture edges are consecutive for setup and corresponding same-cycle edges for hold, and uncertainty is zero. Write $d_{max}=t_{cq,max}+t_{logic,max}$ and $d_{min}=t_{cq,min}+t_{logic,min}$.
+
+- Setup: data launched at $a$ must arrive by $T+b-t_{setup}$. Latest arrival is $a+d_{max}$.
+- Hold: the next value launched at $a$ must not disturb the previous captured value before $b+t_{hold}$. Earliest new arrival is $a+d_{min}$.
+
+$S_{setup}=T+s-d_{max}-t_{setup}$
+$S_{hold}=d_{min}-t_{hold}-s$
+
+Slack is the remaining margin; a negative value is a violation of this model. Let $T=10$ ns, $d_{max}=0.6+8.7=9.3$ ns, $d_{min}=0.15+0.12=0.27$ ns, setup $=0.5$ ns and hold $=0.2$ ns.
+
+| Signed skew (ns) | Setup slack (ns) | Hold slack (ns) | Model verdict |
+| ---: | ---: | ---: | --- |
+| -0.4 | -0.20 | +0.47 | Setup fails |
+| 0 | +0.20 | +0.07 | Both pass |
+| +0.4 | +0.60 | -0.33 | Hold fails |
+
+For intuition, with launch edge at 1.0 ns and positive skew 0.4 ns, the capture edges are 1.4 and 11.4 ns. Latest arrival is 10.3 ns, setup requires arrival by 10.9 ns (0.60 ns spare). Earliest new change is 1.27 ns, but the same-edge hold window ends at 1.6 ns (0.33 ns too early). The two checks protect different edges. For the fixed model, simultaneous nonnegative slack requires $d_{max}+t_{setup}-T \le s \le d_{min}-t_{hold}$, or -0.20 to +0.07 ns here. Zero is exactly the modeled limit, not a practical timing guard band.
+
+**Practice:** Increase $T$ to 11 ns with +0.4 ns skew. Setup slack becomes +1.60 ns, but hold remains -0.33 ns. Draw the two edge windows with a different skew and check by absolute arrival times before trusting the equations. In a target design, read both maximum- and minimum-delay timing reports, verify constraints and investigate clock routing and the data path; do not manually add arbitrary logic delays or timing exceptions to silence violations. Real static timing analysis (STA) uses different delay corners, uncertainty, common-path pessimism adjustments and potentially other launch/capture edge relationships. See [AMD UG906 timing path details](https://docs.amd.com/r/2020.2-English/ug906-vivado-design-analysis/Timing-Path-Details) and [UG906 hold/removal relationship (2025.2)](https://docs.amd.com/r/2025.2-English/ug906-vivado-design-analysis/Hold/Removal-Relationship). This is a hand calculation, not a device timing report.
+
 ### 5.5 Reset and enable
 
 Synchronous reset is sampled at a valid clock edge. Asynchronous reset assertion need not wait for an edge, but release must respect recovery/removal and be coordinated in the relevant clock domain. Enable controls whether a register loads on an edge, not whether a random logic gate chops the clock. Define control precedence. This workbook's RTL examples give reset priority, unless noted. Simulation initialization is not proof of power-up state.
