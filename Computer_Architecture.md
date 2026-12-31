@@ -481,6 +481,36 @@ if __name__ == "__main__":
 
 Predict the traces, then execute. Record misses separately from any performance measurement. Add a get-hit-rate helper; handle the empty trace explicitly rather than divide by zero. Write-back behavior would require dirty state and memory-traffic accounting.
 
+
+#### 8.3 Write policy: trace data movement, not just hit rate
+
+A **write-back** cache can hold newer data than the next memory level. Each valid line has a dirty state: an allocating read fills a clean line; a cached store marks it dirty. Before replacing a dirty line, propagate its modified data to the **victim block's address** (not the incoming block's address). A **write-through** cache propagates each store to the next level, even on a hit. Write allocation is a separate decision about a store miss. See [Cornell CS 3410, Handling Stores](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html).
+
+**Worked example — a tiny sensor log cache.** Assume a cold 8-byte data cache, two direct-mapped sets, 4-byte lines, one-byte loads/stores, initially zero backing memory, and no prefetch, merging, write buffers, extra coherence traffic or other writers. Count data bytes crossing only the cache-to-next-level boundary; do not treat them as time or actual bus transfers. A block number is floor(address/4), set = block mod 2, and tag = floor(block/2).
+
+| CPU operation | Write-back, write-allocate result and traffic | Set contents after operation (block:state) |
+| --- | --- | --- |
+| Store byte 1 at address 0 | Miss; fill block 0 (4 B), modify byte | 0:dirty, — |
+| Store byte 2 at address 1 | Hit; modify another byte, no traffic | 0:dirty, — |
+| Load address 8 | Miss; write back victim block 0 (4 B), fill block 2 (4 B); returns 0 | 2:clean, — |
+| Load address 0 | Miss; clean victim needs no write-back, fill block 0 (4 B); returns 1 | 0:clean, — |
+| Store byte 3 at address 4 | Miss; fill block 1 (4 B), then modify | 0:clean, 1:dirty |
+| Store byte 4 at address 5 | Hit; modify, no traffic | 0:clean, 1:dirty |
+
+After the last operation, the CPU sees bytes 3 and 4 at addresses 4 and 5, but the next level still holds zeros at those addresses. An explicit end-of-trace **clean** writes the remaining dirty line back (4 B) without necessarily invalidating it. Include that extra traffic when the experiment requires all updates to have reached the next level. Simply invalidating the dirty line without suitable write-back would lose data.
+
+| Policy | Hits / misses | Fills (in) | Writes during trace (out) | End clean (out) | Total including clean |
+| --- | --- | --- | --- | --- | --- |
+| Write-back + write-allocate | 2 / 4 | 16 B | 4 B | 4 B | 24 B |
+| Write-through + write-allocate | 2 / 4 | 16 B | 4 B | 0 B | 20 B |
+| Write-through + no-write-allocate | 0 / 6 | 8 B | 4 B | 0 B | 12 B |
+
+The first two policies have identical hit rates but different traffic. With no write allocation, the four store misses bypass the cache; only two load misses fill lines. Conversely, twelve one-byte stores to address 0 alone result in 8 B total for write-back + write-allocate (one 4 B fill and one final 4 B clean) and 16 B for write-through + write-allocate (one fill and twelve 1 B stores). These simplified models show why access pattern and measurement boundary matter. Real caches can fetch ownership, merge stores, use write buffers, have different transfer granularity or employ other optimizations.
+
+**Independent implementation exercise.** Extend the read-only lab above to track the block identity, valid state, dirty state and bytes. Keep an uncached reference array which applies every store directly; the modeled CPU's loads must always agree with that array. Test cold loads, multiple byte stores to one line, clean and dirty conflict replacements, both write-allocate and no-write-allocate misses, and end-of-trace cleaning. Verify that after a clean the modeled backing array equals the reference and a second clean adds zero bytes. Record fill bytes, eviction writes, ordinary write-through writes and final clean bytes separately. A useful negative test is to remove the dirty eviction: the next load of address 0 in the worked example must fail.
+
+Before claiming an optimization on an actual device, identify its implemented cache and memory attributes (not every MCU has a data cache), the transfer sizes and counters you can observe, and the exact timed region. Data-byte totals from this model are not memory latency, execution cycles, energy, physical bus transaction counts or device measurements. The DMA-coherency rules in §18.1 address a different problem; use the target's documented maintenance and synchronization operations rather than substituting this toy clean step for a hardware API.
+
 ### 9. I/O, interrupts and DMA
 
 <a id="org-09"></a>
