@@ -313,7 +313,7 @@ A client sends the command "toggle". The receiver toggles the indicator, but the
 
 For an effect that cannot be made naturally idempotent, an application protocol may use a durable command ID, authorization, state transitions, and recorded result. Acknowledging receipt before durably recording an operation yields different recovery behavior from acknowledging a committed result. Deduplication alone cannot ensure exactly-once physical actuation when the effect and its durable record cannot be made atomic; design explicit reconciliation or idempotent device behavior.
 
-For measurements, a composite key (device_id, boot_id, sequence) can identify one logical sample. A database unique constraint can reject repeated insertion of the same identity. Assign boot identity carefully so reboots cannot accidentally reuse prior IDs. Do not use MQTT Packet Identifier or DUP flag as a permanent application-level sample identity.
+For measurements, a composite key (device_id, boot_id, sequence) can identify one logical sample if sequence values are never reused within that boot. A database unique constraint can reject repeated insertion of the same identity. Assign boot identity carefully so reboots cannot accidentally reuse prior IDs. Do not use MQTT Packet Identifier or DUP flag as a permanent application-level sample identity.
 
 ```mermaid
 flowchart LR
@@ -381,6 +381,27 @@ print("PASS: application deduplication trace")
 ```
 
 The in-memory database is only a single-process illustration. It is not crash-persistent and does not prove concurrency correctness or durable acknowledgements. A real system needs applicable transaction isolation, conflict handling, persistent storage and a defined acknowledgement protocol.
+
+### Worked I4a: sequence rollover is not a reboot or a duplicate
+
+A small counter on a sensor is useful for tracking order, but it eventually repeats. An 8-bit counter runs 254, 255, 0, 1. Comparing raw integers would label 0 older than 255. For a b-bit **serial number** (wrapping counter), define M = 2^b and the forward modular distance from the latest accepted number a to candidate c as `d = (c - a) mod M`, in the range 0 through M-1.
+
+| Distance | Interpretation within the stated bounded window |
+| --- | --- |
+| 0 | Same counter value; not proof of the same logical sample |
+| 0 < d < M/2 | Ahead |
+| d = M/2 | Ambiguous; do not choose an order |
+| M/2 < d < M | Behind |
+
+This is the comparison idea in [RFC 1982, Section 3.2](https://www.rfc-editor.org/rfc/rfc1982.html#section-3.2), applied here to a hypothetical telemetry protocol, not an MQTT requirement. Only use it for an authenticated, known stream epoch when the true separation is strictly less than half the counter space. A very old delayed record or a long receiver outage can look new after wrap; the half-range rule cannot prove freshness. Do not sort an arbitrary unbounded history using this pairwise relation. Implement modulo arithmetic explicitly with a wide enough type; C signed remainder of a negative value is not mathematical modulo.
+
+**Trace, M=256.** Latest=253. Receive 254, 255, 0, 255, 1, 129. A latest-only receiver advances to 254, 255, 0, leaves latest at 0 for the late 255, then advances to 1. The 129 has a distance of 128 and must trigger an ambiguity/resynchronization policy, not advance the watermark. A receiver that promises delivery of out-of-order measurements needs a separate bounded reorder buffer and a gap/expiry policy; a latest-only receiver is not a lossless logger.
+
+A 16-bit counter incremented for every 100 Hz sample wraps in 655.36 seconds and reaches half-range after 327.68 seconds. Budget the maximum separation in **sample counts**, including lost samples and disconnection, not just delivered-packet delay. If an outage can violate the bound, require a reliable new anchor/epoch before trusting order.
+
+**Separate identity from order.** The earlier database key (device, boot, seq) is unique only if seq is never reused during that boot. With a wrapping counter, (device, boot, 0) could designate many different samples from a long-running device. Use a sufficiently wide non-repeating logical sample ID with an enforced rollover policy, or include a producer-managed generation/epoch that changes before reuse (and survives or is replaced safely after reboot). A retry carries the original logical ID, not a freshly generated one. Reconstructing generation from receiver arrival order alone is unsafe with late packets and long disconnects. Deduplication, authentication, freshness and ordering are separate guarantees.
+
+**Practice.** Before implementing anything, trace 253 to 0 across wrap and compare 0 with 128. Create a pure comparison function returning SAME, AHEAD, BEHIND or AMBIGUOUS; exhaust all 65,536 pairs of 8-bit values, including reversed pairs. Use a nonwrapping reference timeline to test every valid separation from -127 to +127; deliberately substitute ordinary integer comparison and demonstrate the failure. Simulate three complete 8-bit wraps and a retry after wrap to test that distinct logical samples are not discarded and that retries keep their identity. Explain the chosen counter width and recovery contract. A host model evaluates arithmetic and identity only; radio behavior, time synchronization, persistence and security must be validated separately.
 
 ## 6. Disconnection, queueing, and recovery
 
