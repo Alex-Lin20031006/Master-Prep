@@ -456,7 +456,39 @@ Test empty, one item, exactly full, first wrap, repeated wraps, repeated values,
 
 ### More advanced: sliding maximum
 
-A monotonic deque stores candidate indices in decreasing value order and discards expired indices. For [2,1,5,3,4] with a window of 3, the maxima are 5,5,5. Insert indices, remove smaller-or-equal trailing values using a stated tie policy, remove any front index outside the current window, then read the front. Each index is inserted and removed at most once: total O(n), amortized O(1) per observation. One insertion may remove several entries, so amortized constant time does not imply a constant worst-case latency.
+A monotonic deque stores candidate indices in decreasing value order and discards expired indices. For [2,1,5,3,4] with a window of 3, the maxima are 5,5,5. Expire front indices outside the current window, remove smaller-or-equal trailing values using a stated tie policy, append the new index, then read the front. Each index is inserted and removed at most once: total O(n), amortized O(1) per observation. One insertion may remove several entries, so amortized constant time does not imply a constant worst-case latency.
+
+#### Worked D13: maximum of a fixed-size moving window, with duplicate peaks
+
+A running sum can subtract the outgoing sample because addition has an inverse. Subtracting the old maximum from the current maximum does not reveal the second-largest value. A monotonic deque keeps only the samples that could become future maxima. This is useful for a simulated accelerometer peak or feature extractor, not a clinical threshold.
+
+Define N as the positive window size; accepted observations have increasing logical sequence indices i=0,1,2,... (not physical slot indices modulo N). Keep candidates as pairs (index, value), so expiry is unambiguous. For this exercise report **only full-window** outputs, and break ties by selecting the newest occurrence of the maximum.
+
+1. Before appending index i, expire front entries with index less than the current left boundary L=max(0,i−N+1). In unsigned C arithmetic, avoid subtracting before the index is large enough.
+2. While a back candidate's value is less than or equal to the new value, remove it. The new sample is at least as large and will outlive the older candidate. It dominates that candidate in every future window containing both.
+3. Append (i,value) at the back. If the window is full, its maximum and newest maximizing index are at the front. For the first N−1 accepted samples, the candidate state exists but the full-window output is not ready.
+
+Expiring **before** inserting is important in a fixed N-slot deque: a previous full decreasing window may occupy all N slots. The post-expiry count is at most N−1, so even an insertion that removes no trailing candidates has room. An append-before-expiry design would need different capacity accounting.
+
+**Trace:** N=3, input [8,8,6,5,4,9,2]. Read the candidate list left to right (front to back).
+
+| i | New value | Left boundary L | Candidates after update (index:value) | Full-window result (index:value) |
+| ---: | ---: | ---: | --- | --- |
+| 0 | 8 | 0 | 0:8 | not ready |
+| 1 | 8 | 0 | 1:8 | not ready |
+| 2 | 6 | 0 | 1:8, 2:6 | 1:8 |
+| 3 | 5 | 1 | 1:8, 2:6, 3:5 | 1:8 |
+| 4 | 4 | 2 | 2:6, 3:5, 4:4 | 2:6 |
+| 5 | 9 | 3 | 5:9 | 5:9 |
+| 6 | 2 | 4 | 5:9, 6:2 | 5:9 |
+
+At i=3, index 1 is still inside the window; the expiry comparison is strictly less than L, not less than or equal. At i=4 it is expired, so index 2 becomes the maximum. At i=5 the old index 2 expires at the front and candidates 3 and 4 are dominated at the back. The earlier 8 at index 0 was safely removed when the equal but newer 8 arrived. Choosing an oldest-on-tie contract would instead pop only strictly smaller values and keep both 8s until expiry; the maximum values would agree, but the reported indices could differ.
+
+**Invariants and costs.** Candidate indices increase strictly from front to back; for newest-on-tie, values decrease strictly. All candidates are inside the current window and every removed-but-still-live item is dominated by a later retained item of at least its value. Consequently the front provides the maximum. Each accepted index is appended once and removed at most once. Total end operations are O(n), but a single new value can cause O(N) removals: e.g., a decreasing window of N values followed by a new largest value. Storage is at most N pairs (plus metadata), not all past samples; a fixed embedded deque needs explicit front/count and wrap handling. A count-based ring stores all N pairs, whereas a one-slot-reserved ring requires N+1 physical entries for that usable capacity. For a ten-element project, a simple scan may have better predictability and smaller metadata; measure the actual trade-off. Do not equate amortized O(1) with a per-update deadline.
+
+**Independent practice.** Try [3,1,3,2,0,4] with N=3 and newest-on-tie. The four full-window maxima are (2:3), (2:3), (2:3), (5:4). With oldest-on-tie, only the first answer changes to (0:3). Implement the procedure independently with a bounded deque and compare each output with a brute-force scan over the last N *accepted* values. For each step also verify candidate count, order, expiry and no overwrite on insert. Test N=1, all equal, strictly decreasing, repeated peaks, a spike after N decreasing values, negative values and multiple physical wraps. Reject invalid N before allocation or modulo; define whether invalid or missing samples advance the observation index or reset the window. If a time-based window is required, use a valid time/sequence contract instead of assuming N samples cover a fixed duration. A fixed-width sequence counter will eventually wrap; use a justified modular-age contract or explicit rebase/epoch, not naïve ordering across rollover. This model assumes no logical index wrap, one owner and ordered valid observations.
+
+For further reading see [Daniel Lemire's original streaming max-min filter research](https://arxiv.org/abs/cs/0610046) and [Python deque documentation](https://docs.python.org/3/library/collections.html#collections.deque). The simple single-maximum model here does not claim the paper's specific simultaneous min/max comparison bound.
 
 ## 11. Practice and worked answers
 
