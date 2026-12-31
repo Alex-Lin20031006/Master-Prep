@@ -839,6 +839,45 @@ Copying means creating an equivalent separate value according to the type's cont
 
 For example, a vector of uint16_t with reserve(16) but no push_back still has size zero. Index 0 is not valid until an element exists. std::array<T,N> has N elements immediately. A non-owning view can dangle after a vector reallocates, a function returns its local array, or its owner is destroyed. std::span in C++20 carries length but its ordinary indexing still requires an in-range index. In C++17 use a project-approved view abstraction or explicit pointer/length pairs with checked construction and use.
 
+#### 11.2.1 A borrowed sample buffer is not automatically permanent
+
+In a growing sequence, **size** is the number of constructed elements and **capacity** is how many elements could fit before a further growth allocation is needed. **Invalidation** means a previously obtained pointer, reference or iterator can no longer be used as though it still refers to the same valid element. Invalidation is about the contract, not whether an old address still happens to contain familiar bytes.
+
+Consider a `std::vector<std::uint16_t>` containing three heart-rate samples. For this synthetic trace, suppose its observed capacity is exactly four after successful initialization. Capacity growth policies are implementation-dependent; requesting `reserve(4)` does not promise that capacity will be exactly four.
+
+| Operation (each succeeds) | Contents | Size | Capacity | Effect on borrowed element addresses |
+| --- | --- | ---: | --- | --- |
+| Start | [72, 75, 80] | 3 | 4 | Borrow p pointing to element 1 (75), and a three-element view |
+| Append 90 | [72, 75, 80, 90] | 4 | 4 | Existing element references remain valid; the old end iterator is not the new end |
+| Append 95 | [72, 75, 80, 90, 95] | 5 | at least 5 | Growth crosses old capacity: all earlier element pointers/references/iterators must be discarded |
+| Erase element 0 | [75, 80, 90, 95] | 4 | unchanged | Element identity shifts; references and iterators at/after the erase are invalidated |
+| Clear | [] | 0 | retained | No elements remain, regardless of reserved storage |
+
+A view with its own length of three does not become a four-element view when a fourth value is appended. After the growth allocation, even accessing its first element is no longer permitted through the old pointer. Reacquire a pointer and current length only from the live owner, after modifications and before handing out a new view. Erasing elements is another way to invalidate borrows without increasing capacity. Treat an old pointer to an erased or shifted element as unusable for referring to the original sample.
+
+**Why this matters for a sensor driver:** Imagine a mock asynchronous logger receives `data()` and a count, then reports completion later. If the producer clears, destroys or reallocates the vector before the logger has finished accessing it, the logger may read invalid storage. Merely calling `reserve()` first, or passing a read-only pointer, is not a lifetime guarantee.
+
+One straightforward ownership contract for an asynchronous transfer uses a fixed-size buffer and this state discipline:
+
+| State | Owner's permitted operation | Transition |
+| --- | --- | --- |
+| Free | Fill existing elements; prepare a transfer of a valid length | Submit successfully → In flight |
+| In flight | Keep storage alive and do not mutate/recycle submitted data; reject another submit if no separate buffer is free | Confirmed completion → Free |
+| Cancellation requested | Keep the same storage alive; do not treat timeout or a request to cancel as proof that the consumer has stopped | Confirmed stop/completion → Free |
+
+If the submit call fails **without retaining the buffer**, the owner may remain Free. If a failure leaves ownership ambiguous, follow the interface's recovery contract until the consumer is known to have stopped. The fixed-size container prevents growth reallocations, not dangling references when the original storage's lifetime ends, racing access, incorrect lengths, or hardware cache-coherency problems. For a double-buffered design, track the state of each buffer independently. See [Computer Architecture](Computer_Architecture.md) for device-accessible memory and cache considerations.
+
+**Independent practice:** suppose the observed capacity is 8 and size is 6. You hold a reference to element 2 and a view of six elements. Append two values, then append one more; explain which operation invalidates the reference and why the original view does not grow. Implement a mock logger that delays completion and rejects reuse while in flight. Test a failed submission, timeout followed by late completion, attempted clear/recycle before completion, and zero/maximum allowed transfer lengths. Avoid deliberately dereferencing invalid pointers as a test. Verify that the submitted data remains unchanged until the mock reports completion. For a real target this still requires the actual driver/RTOS synchronization contract, alignment/cache rules and measurements.
+
+<details>
+<summary>Check the trace</summary>
+
+The first two successful appends increase size to eight without reallocation; the ninth element exceeds capacity, so the reference and old view can no longer be used. The original view describes six elements throughout the no-reallocation portion. Cancellation is a request, not a proof that storage is reusable. If your implementation returns a buffer to Free immediately on timeout, a later read by the mock consumer is a reproducible contract violation.
+
+</details>
+
+For exact C++17-era container requirements, read [WG21 N4659 §§26.3.11.3–26.3.11.5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf) (historical working draft, `vector.capacity`, `vector.data`, `vector.modifiers`). In particular, the accessible sequence is defined by size, not capacity; taking a pointer to allocated space does not construct objects there.
+
 ### 11.3 RAII and explicit error policy
 
 Resource Acquisition Is Initialization binds acquire/release responsibilities to object lifetime. This is useful even in software that deliberately disables exceptions: normal returns, including early error returns, still destroy constructed automatic objects. A failing acquire must not be mistaken for ownership.
