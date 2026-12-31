@@ -420,6 +420,33 @@ For a fixed-point format with F fractional bits, quantizing real x uses an integ
 
 When deploying a filter, first compare double-precision reference with a quantized implementation on steps, tones, impulses, clipped values and long adversarial bounded sequences. Then measure target execution time, stack, RAM and power separately. A desktop algorithm's correctness does not establish MCU deadlines.
 
+#### 9.1a Merge streaming statistics without averaging variances
+
+A wearable might store a summary for each block of valid acceleration readings, rather than every sample. To combine two **disjoint** blocks of the same measured quantity, unit, and calibration, keep an integer count `n`, arithmetic mean `mean`, and `M2` (sum of squared deviations from that block's mean). M2 is not yet variance. This is an all-observations statistic, not the last-N-sample moving statistic: it never removes old observations.
+
+For nonempty blocks A and B, let `delta = mean_B - mean_A` and `n = n_A + n_B`. In exact arithmetic:
+
+- `mean = mean_A + delta * (n_B / n)`
+- `M2 = M2_A + M2_B + delta^2 * (n_A / n) * n_B`
+- Descriptive variance = `M2 / n` for n > 0; sample variance estimate = `M2 / (n - 1)` for n > 1 (see Section 4 for the sampling assumptions).
+
+The last term measures spread caused by the difference between the two block means. To see why, write each deviation from the joint mean as its deviation from its own block mean plus the shift of that block mean. The cross terms sum to zero, leaving both within-block sums of squares and the between-block term. The merge is the mean-based form of the pairwise update in [Chan, Golub and LeVeque (1983), equation 1.5b](https://math.pku.edu.cn/teachers/litj/notes/numer_anal/AmerStat_37_242_Chan_Variance.pdf#page=3).
+
+| Block | Valid values (synthetic units) | n | Mean | M2 |
+| --- | --- | ---: | ---: | ---: |
+| A | 1 | 1 | 1 | 0 |
+| B | 2, 3, 4 | 3 | 3 | 2 |
+| A+B | 1, 2, 3, 4 | 4 | 2.5 | 5 |
+
+Check by hand: delta=2, mean=1+2(3/4)=2.5, M2=0+2+4(1/4)3=5. The descriptive variance is 1.25; sample variance is 5/3. Simply averaging group variances loses between-block spread, and simply averaging group means produces 2 instead of 2.5. Even two flat blocks can have a nonzero combined variance.
+
+**Boundary contract.** Empty blocks have count zero and no defined mean/variance; make merging one an identity, and return unavailable statistics for an empty result. A singleton has M2=0 but no n-1 sample variance. Reject nonfinite/out-of-range readings without altering the valid-data state, and count rejected/missing samples separately. Never merge overlapping blocks or already-merged copies. Specify the maximum count and numeric range before implementation; prevent count overflow and integer multiplication overflow before conversion, perform ratios in floating point, and check whether intermediate/final values are finite. Floating-point merges are not bitwise associative; compare to a centered two-pass reference with an explicit tolerance rather than assuming exact equality. Use a small ring and recompute from its contents for an initial rolling-variance implementation; cumulative summaries cannot recover expired individual values.
+
+**Practice and observable checks.**
+1. Trace the table, then swap A and B. Counts, mean and M2 should be unchanged in exact arithmetic.
+2. Implement a three-field accumulator and a merge in Python, then C. Test empty, singleton, unequal blocks, two constant blocks with different means, negative values, and all possible split positions of a short sequence. Compare the merged summary against a centered two-pass reference from the original readings. Add 10^9 to every value in the table: the mean shifts, M2 remains 5. The naive floating-point sum-of-squares subtraction can lose the entire spread.
+3. Deliberately omit the between-block term; ensure tests catch it. Explain why the fixed-memory summary is useful for acquisition logs, why it is not a rolling window, and why an observed spread is not automatically a sensor accuracy specification. On an MCU, measure execution time, numeric precision and memory separately before claiming a target budget.
+
 ## 10. Reproducible lab: from equations to tests
 
 Run the original standard-library Python lab from the repository root:
