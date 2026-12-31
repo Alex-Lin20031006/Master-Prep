@@ -351,6 +351,23 @@ Use a controlled, low-voltage, appropriately current-limited supply and the manu
 
 A current measurement setup must cover both µA sleep and mA burst while having sufficient bandwidth and sample rate. Burden voltage or instrument autoranging may disturb the device. A slow average multimeter may miss short pulses. Report rail, voltage, firmware commit, radio state, measurement interval, instrument and settings. Do not call theoretical battery life a measurement.
 
+### Worked L8a: a missed current burst can falsify the battery estimate
+
+A periodic current waveform may look quiet if the measurement undersamples it. Consider an ideal, invented one-second battery-side workload: 20 mA during the first 2 ms, then 0.020 mA for 998 ms. Its charge is 20×0.002 + 0.020×0.998 = 0.05996 mA·s = 59.96 µC. Its true average is 0.05996 mA (59.96 µA), even though its peak is 20 mA.
+
+| Ideal measurement model over each 1 s cycle | Reported average current |
+| --- | ---: |
+| Exact time integration | 0.05996 mA |
+| Point sample every 10 ms, phase 5 ms (always misses burst) | 0.02000 mA |
+| Point sample every 10 ms, phase 1 ms (one hit per 100 samples) | 0.21980 mA |
+| True mean of each contiguous 10 ms aperture, then mean of all 100 apertures | 0.05996 mA |
+
+With a constant phase, repeating the point-sample measurement for many cycles does not solve the error. The 2 ms burst was counted as either zero or 10 ms of active time. A true **integration aperture** averages the signal over an interval rather than sampling one instant: the first 10 ms bin has mean (20×2 + 0.020×8)/10 = 4.016 mA, and the other 99 bins have 0.020 mA. This ideal full-coverage integration retains total charge but hides the actual peak and width. Do not assume that a display average, triggered acquisition, or multimeter has contiguous, gap-free apertures.
+
+**Measurement contract.** For piecewise-constant interval-average current I_k (mA) with actual nonoverlapping durations dt_k (s), charge in mAh is sum(I_k × dt_k)/3600, and mean current is charge in mA·s divided by total observed time. For instantaneous point samples the same weighted sum is an approximation requiring an appropriate integration method and sample/bandwidth assumptions. Gaps are unknown charge, not zero current; report coverage and bound the missing charge only with independently justified current limits. If both voltage and current vary, estimate energy from time-aligned voltage × current, not from the product of their separate averages. See [Tektronix, power consumption measurement techniques](https://www.tek.com/en/documents/whitepaper/11-power-consumption-measurement-techniques) for bandwidth, noise, range and transient limitations; [Nordic PPK2 documentation](https://docs.nordicsemi.com/r/bundle/ug_ppk2/page/ug/ppk/ppk_user_guide_intro.html) illustrates a current profiler with sample, average and charge outputs, not a guarantee for every waveform.
+
+**Learning check.** Simulate the pulse and compare fixed-phase sampling against exact interval overlaps. Sweep the phase across one sample period; then shorten the pulse and vary the sampling interval. Verify charge using a known synthetic reference, and explicitly flag a missing interval. Keep the actual observed duration fixed for comparisons. On a supervised board, select an instrument with suitable bandwidth, range, sample rate and burden voltage, compare triggered high-resolution acquisition with a longer charge-accumulation recording, and log firmware and workload. A host simulation cannot characterize a physical battery or prove the instrument measured every transient.
+
 **Sensitivity analysis:** Change retry rate, sensor sample interval and sleep current independently by ±20%. Compare the effect on energy per useful record. Record ranges instead of unrealistic precision when inputs are uncertain. A design that consumes less power by missing important events does not meet the original requirement.
 
 ## 9. Extended numerical exercise
