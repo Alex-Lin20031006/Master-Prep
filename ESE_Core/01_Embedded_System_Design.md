@@ -459,6 +459,36 @@ int main(void) {
 
 This mock assumes the transport fills exactly len bytes on success. The driver does not automatically retry; policy belongs at a chosen layer, with explicit limits. In real code validate actual transfer count and convert status according to the transport API. This model is single-threaded; a real platform transport can have more complex ownership and cancellation requirements.
 
+### Worked D9a: a timeout does not always mean the sensor did nothing
+
+The host output parameter and a device's internal state are different things. In the previous fake driver, a failed call leaves the caller's sample unchanged. That does **not** establish that the device's FIFO, event flags or configuration remained unchanged.
+
+| Term | Meaning |
+| --- | --- |
+| Idempotent operation | Repeating the operation has the same intended effect on state as doing it once (under the specified conditions) |
+| Destructive read | Reading changes device state, such as removing a FIFO item or clearing a flag |
+| Ambiguous completion | The host cannot establish whether the requested device-side operation took effect |
+| Resynchronization | Re-establish a trustworthy shared state using a documented recovery protocol |
+
+Reading a stable identification register with no side effects can usually be retried after a transient transport fault within a bounded policy. A changing measurement register may return a newer observation even if reading has no side effect. Reading a FIFO, acknowledging a flag or triggering a conversion can change device state; repeating the same bus request may perform a second logical operation. An error code alone is not proof of no effect. See [Linux I2C/SMBus fault codes](https://docs.kernel.org/i2c/fault-codes.html) for the distinction between transient faults, retryable operations and faults needing recovery.
+
+**Fictional teaching device:** the FIFO contains complete sequence-numbered samples A=72, B=75, C=80. A read removes exactly one sample as soon as the device accepts it. A successfully received response includes all bytes of that sample. There is one host owner, no new arrivals in this trace, and no automatic retry below the driver. These are model assumptions, not a particular sensor protocol.
+
+| Attempt outcome | Device FIFO afterward | Host evidence | Safe next decision in this model |
+| --- | --- | --- | --- |
+| Definite no execution (e.g., mock fault before delivery) | A, B, C | No sample delivered; verified no pop | Retry once if budget remains |
+| Success | B, C | Complete A, verified result | Publish A once |
+| Timeout after device pops A | B, C | No complete, trustworthy sample | Mark uncertain; do not publish or silently retry |
+| Blind retry after that timeout succeeds | C | B | A was lost, even though the retry succeeded |
+
+Start with host output=60 and published_count=0. If the first timeout has unknown completion, the real FIFO might still be A,B,C **or** B,C. The host cannot distinguish those cases from the timeout report. Keep output=60 only as the previous value, return an explicit uncertain status, keep published_count=0, and prevent it from being advertised as a fresh sample. A retry budget of two attempts limits duration/traffic, but cannot by itself establish exactly-once sample acquisition.
+
+**Design the API contract.** Distinguish OK with a complete verified sample, NO_EFFECT proven by the adapter, and UNCERTAIN when the device-side effect cannot be ruled out. A second attempt is allowed only after NO_EFFECT and within the same overall time/attempt budget. On UNCERTAIN stop ordinary acquisition until the device-specific recovery procedure succeeds; record continuity as unknown. If the protocol cannot recover the missing data, begin a new stream epoch with an explicit gap rather than inventing sequence numbers or repeating the last valid BPM. A real adapter must derive these statuses from its documented guarantees; do not arbitrarily rename every NACK as NO_EFFECT. Treat partial data, status flags, overflow, retries in lower layers and asynchronous timeout/cancel completion explicitly.
+
+A concrete wearable example is the [MAX30102 data sheet, Rev. 1, FIFO registers and read flow, printed pp. 13–17](https://www.analog.com/media/en/technical-documentation/data-sheets/max30102.pdf): the FIFO cursor advances during sample retrieval, and the device supports a documented pointer-based reread mechanism. This is not the same as repeatedly reading an ordinary identification register. Use the actual data sheet, configured sample width, cursor state, retention/overflow policy and serialized ownership before relying on such recovery. The fictional model above neither implements that mechanism nor establishes real MAX30102 timing or physiological accuracy.
+
+**Independent practice.** Begin with sequence numbers 10,11,12 and old host output=99. A definite no-effect failure is followed by a complete response for sample 10. What remains? Answer: 11,12; publish 10 exactly once. If instead the first call took effect but the response was lost, the caller may not know whether 10 was removed. Output stays 99 but is not fresh; return uncertainty and enter recovery. Build a mock that can fail on either side of the pop and compare the remaining queue, delivered samples, number of attempts and output validity with a simple independent oracle. Inject a short response after the first byte as well as a failure before the pop. Confirm a blind-retry mutant fails the ambiguous-completion case. Verify a second definite no-effect failure exhausts the two-attempt budget without changing the FIFO. Test a timeout before completion whose side effect is unknown to the host, as well as a successful recovery boundary with a new epoch; never count an old output as a valid measurement. On a target, collect transaction and error traces with the actual transport contract before claiming no loss or duplication.
+
 ## 10. Finite-state machines, fault recovery, and watchdogs
 
 State is not just the latest sampled value. Define the system's operating state, relevant events, allowed transitions and outputs, with explicit priority for faults and recovery conditions.
