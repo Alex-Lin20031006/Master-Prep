@@ -298,6 +298,19 @@ Deadlock is a set of agents unable to progress because each depends on the other
 
 Priority inversion: high-priority task H needs a lock currently owned by low-priority L. While L is ready, medium-priority M preempts it, indirectly delaying H. Priority inheritance can boost L's effective priority while H waits, reducing some interference. It does not eliminate the original critical-section blocking or prevent deadlock. Check the actual RTOS implementation, especially multiple locks and nesting. Priority ceiling protocols and scheduling analysis have their own assumptions.
 
+**Worked R6a: what priority inheritance changes (and what remains).** A wearable's low-priority diagnostics task L owns a sensor-bus mutex. Its critical section needs 3 ms of CPU execution, of which 1 ms has already run when the high-priority acquisition task H and medium-priority computation task M become ready at t=1 ms. H immediately requests the same mutex; it needs 1 ms once it obtains it and has a relative deadline of 4 ms (absolute deadline t=5 ms). M needs 5 ms and does not use the mutex. Assume one CPU, preemptive fixed priorities H > M > L, a single mutex, no other tasks/interrupts, no suspension inside the critical section and zero scheduling/locking overhead.
+
+| Policy | CPU execution intervals (ms), from t=0 | H completes | H response time |
+| --- | --- | ---: | ---: |
+| Lock without inheritance | L [0,1), M [1,6), L [6,8), H [8,9) | 9 ms | 8 ms (miss) |
+| Mutex with inheritance | L [0,1), boosted L [1,3), H [3,4), M [4,9) | 4 ms | 3 ms (meets) |
+
+H is **blocked**, not executing or spinning while it waits. Without inheritance, M delays L's remaining 2 ms of CPU work by 5 ms, even though M never touches the resource. With inheritance, L temporarily runs at H's priority, finishes its remaining work, releases the mutex and returns to its base priority in this single-mutex example. H still waits 2 ms; the feature does not make the critical section instantaneous. Both schedules execute the same 9 ms of CPU work overall.
+
+FreeRTOS distinguishes task-owned mutexes (which support priority inheritance) from binary semaphores used for signaling (which do not). Mutexes are not appropriate inside an ISR. The documented inheritance algorithm is simplified for multiple held mutexes, so do not extrapolate this one-lock trace to nested locks or assume all blocking equals one short critical section. Consult the actual kernel version and configuration before using a blocking bound in [response-time analysis](#response-time-analysis). See [FreeRTOS mutex semantics](https://www.freertos.org/Documentation/02-Kernel/02-Kernel-features/02-Queues-mutexes-and-semaphores/04-Mutexes).
+
+**Practice:** First replace M's execution requirement with 10 ms and recompute both response times (13 ms without inheritance, 3 ms with inheritance in this model). Then move M's release to t=3 ms and explain why H now finishes at t=4 ms even without inheritance: L has already finished the protected work and H has higher priority than M. For independent practice, draw a new timeline with H arriving partway through L's critical section. Record timestamped acquire/request/block/release events and effective priorities in a host model, then test whether making M longer changes the result. A target measurement would also have to account for interrupt load, scheduler cost, bus waits, and the actual lock policy; this trace is not a measured timing guarantee.
+
 A useful pattern is to copy the necessary shared snapshot under a lock, release the lock, then perform blocking logging/I/O outside it, provided the snapshot guarantees the needed consistency. Never remove required synchronization just to make a benchmark faster.
 
 <a id="timing-model"></a>
