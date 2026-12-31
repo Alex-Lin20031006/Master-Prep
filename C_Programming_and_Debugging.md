@@ -669,6 +669,29 @@ For arithmetic, choose test values with clear expected results. Exact floating e
 
 **Exercise:** Independently implement a count validator and statistics function. Add normal, zero, negative, maximum, over-capacity, and invalid pointer cases as appropriate to the API. Describe how you establish that a failing call does not alter a previously valid output. Add one deliberately incorrect expected value; confirm the test runner returns failure, then restore the real expectation.
 
+### Why the starting value matters in tests
+
+For a function that returns a status and writes through an output pointer, test **both observable results**: the return value and the final contents of the output object. Consider a different fictional heart-rate parser with the contract that a complete decimal input in [1, 250] returns 1 and writes the value, while an invalid input returns 0 and leaves the output unchanged. This interval is a software exercise rule, not a physiological or medical standard.
+
+| Input string | Initial output | Expected status | Expected final output |
+| --- | ---: | ---: | ---: |
+| `"78"` | 50 | 1 | 78 |
+| `"78"` | 78 | 1 | 78 |
+| `"abc"` | 50 | 0 | 50 |
+| `"abc"` | −7 | 0 | −7 |
+| `"0"` | 50 | 0 | 50 |
+| `"1"` | 50 | 1 | 1 |
+| `"250"` | 50 | 1 | 250 |
+| `"251"` | 50 | 0 | 50 |
+
+The second row by itself could pass a broken implementation that returns success but never writes through the pointer. The third row by itself could pass a broken failure path that always writes 50. The first and fourth rows expose those respective defects. Initializing a test output to a distinct, known value is sometimes called using a **sentinel value**. It does not need to be a legal measurement; it must be a valid object value. Checking the final value establishes observable preservation at the call boundary; it cannot establish that no transient write ever happened.
+
+As more cases accumulate, use **table-driven testing**: define a record with input, initial output, expected status and expected output, then iterate over an array of those records. For every row, create/reset the output object to the specified value, call the parser once, compare both outcomes, and include the case ID in any failure report. Separate the setup, call and checks (often called **Arrange, Act, Assert**). Keep the expected results hand-derived from the contract; computing them using the parser under test would not provide an independent oracle.
+
+Include boundary values, no digits, extra characters, empty input, an integer string exceeding the platform's LONG_MAX, a NULL input, and a separately tested NULL output pointer if those cases are covered by the public contract. Use the actual parser's policy for optional signs, spaces and final newline. In this narrow positive range, a conversion exceeding LONG_MAX can also be rejected by the application's range check; a black-box failure on that input does not prove that the internal errno-check branch executed. See [C committee draft N1570, 7.22.1.4](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) for the conversion contract.
+
+**Test your test:** a definition of a test function alone does not execute it. Call it from the test executable's entry point and make sure the intended test executable is registered and run. Track the number of cases actually run (not merely the number written) and test a deliberate incorrect expectation in a practice copy; the runner must report failure. Restore the correct expectation before committing. Ordinary C assert may be disabled by NDEBUG; a test runner's failure checks must remain active, including in release builds. See N1570 7.2 and [CMake 3.29 add_test](https://cmake.org/cmake/help/v3.29/command/add_test.html) for normal exit status behavior. A green test result is evidence only for tests that really ran.
+
 ## 9. Debugging and toolchain diagnosis
 
 | Operation | What to observe |
