@@ -293,6 +293,25 @@ A hardware timer counts clock ticks, often after a prescaler. A compare event oc
 
 **Worked E5:** Timer input 48 MHz; PSC=47 so division 48; tick=1 MHz. Up-counter counts 0..ARR=999 inclusive, 1000 ticks. Update = 1 kHz. For this specified mode, f_update=f_timer/((PSC+1)(ARR+1)). Do not apply the formula to center-aligned modes or special clock multiplier rules without consulting the actual timer manual.
 
+### Worked E5a: a requested rate may not fit the timer exactly
+
+A **prescaler** divides the timer input clock; the **auto-reload register (ARR)** sets the last count in this simple up-counter model. For fixed division D = PSC+1, define N = ARR+1 (ticks per period). The nominal period is D × N / f_timer and the nominal rate is f_timer / (D × N). N must be an integer. This is **timer quantization**: the requested real-valued period is mapped to a legal discrete count.
+
+Use an ideal 48 MHz timer input and a requested 44,100 Hz periodic event (an illustrative signal-sampling rate, not a wearable requirement). Calculate N_ideal = f_timer / (D × f_request), then evaluate both neighboring legal integer counts. Choose the one with the smaller absolute rate error. If neither fits, evaluate the closest legal endpoint or change D. For a fixed D, the rate decreases monotonically with N, so no more distant count can have smaller error.
+
+| PSC | Tick clock | N_ideal | Candidate N | Nominal rate (Hz) | Signed error (Hz) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 47 | 1 MHz | 22.6757 | 22 | 45,454.545 | +1,354.545 |
+| 47 | 1 MHz | 22.6757 | 23 | 43,478.261 | -621.739 |
+| 0 | 48 MHz | 1088.4354 | 1088 | 44,117.647 | +17.647 |
+| 0 | 48 MHz | 1088.4354 | 1089 | 44,077.135 | -22.865 |
+
+For PSC=0, select ARR=1087, not 1088; the nominal rate error is about +400 ppm (parts per million: signed difference divided by requested rate, multiplied by one million). For PSC=47, select ARR=22. A finer tick can improve resolution if the required period still fits. Do not merely round N_ideal if your requirement is closest frequency: for a 1000 Hz tick and request of 410 Hz, rounded N=2 yields 500 Hz (90 Hz error), whereas N=3 yields 333.333 Hz (76.667 Hz error). The latter has the smaller absolute error. If the requirement is closest **period** rather than frequency, the optimization objective changes.
+
+**Practice:** With a 16-bit ARR and 48 MHz input, request a 10 Hz update. At PSC=47 the ideal N is 100,000, beyond the 65,536-count upper bound. Find a legal prescaler and exact rate. Check: PSC=95 produces 500 kHz, ARR=49,999 gives 50,000 ticks and exactly 10 Hz in the nominal model. When the target clock or divider is not exact, calculate and report the remaining error instead of promising exact timing.
+
+On STM32, consult [ST AN4776 Rev. 5, §1.2.2 and §2.6](https://www.st.com/resource/en/application_note/an4776-generalpurpose-timer-cookbook-stmicroelectronics.pdf) and the chosen MCU reference manual for actual clock-tree, prescaler/reload limits (including special cases such as ARR=0), repetition count, preload and update-event behavior. Nominal quantization error is distinct from oscillator tolerance and software/interrupt latency or jitter. For hardware evidence, measure the event interval or an appropriate timer output with a suitable reference, and distinguish a timer event from the time the application actually handles it.
+
 **PWM example:** In this ideal up-counting model, a compare value of 250 yields 250 active ticks out of 1000 if the configured output mode is active for count < compare. The nominal duty cycle is 25%. Other output modes, polarity, zero/full duty and update behavior differ.
 
 **Input capture example:** A 16-bit timer counts at 1 MHz. Two captures occur at 65,000 and 464, with at most one wrap between them. The unsigned modular interval is (464-65000) mod 65536 = 1000 ticks = 1 ms. If more than one wrap is possible, an extended timestamp or overflow tracking is needed. Take care that C integer promotions do not defeat intended wrap semantics.
