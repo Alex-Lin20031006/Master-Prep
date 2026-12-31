@@ -715,6 +715,49 @@ int main(void) {
 
 This is a small, blocking, local pipe exercise with a known finite writer. The sender writes only 12 bytes, below ordinary supported pipe buffering in the target learning environment. An interactive or nonblocking service needs timeout/readiness handling, safe resource bounds and an appropriate cancellation/shutdown policy. Do not extend this into an indefinitely blocking event loop without defining termination.
 
+### Nonblocking reads: readiness, hang-up and a single timeout budget
+
+A Linux gateway may read observations from a local pipe whose writer can pause or exit. This exercise uses an anonymous pipe, one owner of its read descriptor, and a fixed four-byte record. It is separate from the blocking 12-byte example above. Configure the read descriptor for nonblocking I/O and maintain a four-byte staging buffer with a count of valid bytes. Returning to the event loop must not reset that count.
+
+The [Linux poll(2) manual](https://man7.org/linux/man-pages/man2/poll.2.html) distinguishes the requested event mask (events) from the returned event mask (revents). Polling reports whether to attempt I/O; it does not report a byte count or promise a full record. One descriptor can report several flags at once, so test individual bits rather than comparing the whole mask with a single flag.
+
+| Reported condition | Action in this pipe exercise |
+| --- | --- |
+| poll returns positive | Inspect revents for each descriptor; the return value counts descriptors reporting events, not bytes. |
+| POLLIN | Attempt a nonblocking read of the remaining buffer space. |
+| POLLHUP, possibly together with POLLIN | The writers have gone away; drain outstanding bytes and classify the eventual end of stream rather than discarding the data. |
+| POLLNVAL or unexpected POLLERR | Follow the descriptor-specific error/cleanup policy. Here, stop with an error and do not emit an incomplete record. |
+| poll returns zero | Waiting interval expired; check the original operation's deadline. |
+| poll or read fails with EINTR | Reassess the deadline and cancellation state before retrying. Do not erase previously collected bytes. |
+| read returns a positive count | Increase the staging count by the returned value. When full, deliver one record and reset count to zero. |
+| read fails with EAGAIN/EWOULDBLOCK | No data can be obtained without waiting at this moment; return to readiness waiting, not a tight read loop. |
+| read returns zero after a positive request | End of stream. If count is zero, report clean EOF; otherwise report TRUNCATED and discard the unfinished record. |
+
+Use the [read(2) manual](https://man7.org/linux/man-pages/man2/read.2.html) for the signed return value and error codes. Inspect errno only on error; casting -1 to an unsigned byte count is a bug. Limit read requests to available staging space, never call with a zero count to detect EOF, and check the deadline between reads even when data keeps coming. An event loop serving multiple descriptors may also need per-visit work limits for fairness.
+
+**Worked trace.** Attempt the next record beginning at monotonic time 100 ms with a 50 ms budget, so the deadline is 150 ms. In this illustrative trace, the writer closes after making all four bytes available. The policy accepts completion observed before the deadline and terminates the operation with TIMEOUT if the deadline is reached first.
+
+| Time | Observation | Valid staged bytes after handling | Time left |
+| --- | --- | --- | ---: |
+| 100 | Start, ask poll to wait up to 50 ms | None | 50 ms |
+| 108 | poll fails with EINTR | None | 42 ms |
+| 120 | POLLIN; read returns two bytes A,B | A,B | 30 ms |
+| 128 | Tested nonblocking read with writer still open returns EAGAIN | A,B | 22 ms |
+| 132 | POLLIN and POLLHUP together; read returns C,D | Emit A,B,C,D; count=0 | 18 ms |
+| 133 | Nonblocking read requests four bytes; returns zero | Clean EOF | 17 ms |
+
+The original operation completed one valid record. Its remaining pipe data was consumed before EOF. Closing immediately on the HUP flag would have lost C,D; trying to decode the two-byte prefix would have produced an invalid record. If no additional bytes ever arrive and the writer remains open, the deadline remains 150 ms even after EINTR or a short read. Passing the original 50 ms again at 120 ms would instead allow a single wait until 170 ms.
+
+**Time accounting.** Use a monotonic clock to form the deadline once (check arithmetic and units); recompute the positive remaining interval before every wait or retry. For a finite poll timeout in integer milliseconds, round a positive fractional millisecond up and cap it to INT_MAX rather than risking a negative timeout. A zero remaining interval should trigger the declared timeout policy before another wait. Recheck after poll/read because scheduling and clock granularity can delay a wakeup, and decide how to treat data consumed but not delivered before a deadline; this example discards the incomplete staging buffer and ends the stream operation on timeout, rather than silently restarting at a new record boundary. On Linux, CLOCK_MONOTONIC excludes system suspension; if timestamps must include suspension, choose an appropriate clock and document the semantics (see [clock_gettime(2)](https://man7.org/linux/man-pages/man2/clock_gettime.2.html)). This bounds the requested wait budget, not OS scheduling latency or MCU worst-case response time.
+
+**Independent practice:** Trace a second stream in which the writer supplies three bytes X,Y,Z and then exits. A nonblocking read returns 1 followed by 2 with HUP present, followed by zero; classify each state. For a separate 30 ms record timeout starting at 200 ms, calculate the next maximum wait after EINTR at 211 ms and after temporary lack of data at 229 ms.
+
+<details><summary>Answers and verification plan</summary>
+
+Pending counts are 1, then 3, then TRUNCATED at EOF; emit no record. The remaining budgets are 19 ms and 1 ms, respectively, and the deadline stays 230 ms. First implement a mock byte-source model which treats read results and time as explicit input. Compare emitted complete records with an independent grouping of the accepted byte sequence. Test empty EOF, 1–3 byte truncated EOF, exactly one record, two records, several short reads, EINTR, empty nonblocking EAGAIN, simultaneous readable/hang-up, and deadline expiration when repeated events arrive. Deliberately handle HUP by discarding the remaining data or reset the deadline after EINTR; tests should reject both. Then use a disposable Linux local pipe with controlled writes, nonblocking flags and actual poll observations; record environment, event flags, requested wait, monotonic elapsed time and results. An abstract trace is not evidence of actual system-call ordering, socket behavior or driver timing.
+
+</details>
+
 ### Linux vs macOS
 
 macOS supports many portable C and POSIX APIs, so basic process, file, socket, mutex and pipe exercises can begin there. However, epoll, Linux-specific /proc, Linux device trees, kernel modules and Linux driver interfaces are not macOS facilities. Use a suitable disposable Linux VM or documented remote environment for these exercises. Do not run Linux kernel commands blindly on your native Mac. Raising a normal Linux/macOS thread priority does not by itself prove hard real-time timing.
