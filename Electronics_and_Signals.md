@@ -324,6 +324,41 @@ flowchart TD
     ERR --> OUT
 ```
 
+#### 7.4 From a code to a decision: threshold uncertainty
+
+A code does not identify one exact input voltage. In the **floor-quantizer teaching model** introduced above, an in-range code `c` represents the entire half-open bin [c q, (c+1)q), where q=Vref/2^n. The lower endpoint belongs to that bin; the upper endpoint belongs to the next bin. Midpoint reconstruction is an estimate, not an observation of the precise analog input. This convention is chosen for transparent arithmetic, not as a universal ADC specification. For example, the [TI ADCS7476 datasheet, Figure 27](https://www.ti.com/lit/ds/symlink/adcs7476.pdf) uses a half-LSB first transition instead. Always obtain the actual transfer characteristic and endpoint behavior from the selected device.
+
+Imagine an educational 3-bit converter with an 8 V mathematical span (not a recommendation to apply 8 V to any board). Each bin is 1 V wide; code 3 represents [3,4) V. A fictional software requirement asks whether a reading is **at or above 3.5 V**. Code 3 alone cannot tell us; the input might have been 3.2 V or 3.8 V. The estimate 3.5 V would misleadingly imply certainty.
+
+| Code | Possible input interval in the model | Decision relative to 3.5 V |
+| ---: | --- | --- |
+| 2 | [2,3) V | BELOW |
+| 3 | [3,4) V | AMBIGUOUS |
+| 4 | [4,5) V | AT_OR_ABOVE |
+
+Let L=c q and U=(c+1)q be the bin limits, and let T be the threshold. For a valid in-range sample and exact model parameters, return BELOW when U ≤ T; return AT_OR_ABOVE when L ≥ T; otherwise return AMBIGUOUS. In particular, U=T is BELOW since the upper endpoint is excluded. The distinction is important when implementing comparisons: replacing ≤ with < misclassifies a whole boundary bin as ambiguous.
+
+**12-bit example:** Use the same ideal 3.3 V span as E4/M3 and a hypothetical 1200 mV threshold. The table uses *rounded display values*; compare the exact limits, not the printed decimal values.
+
+| Code | Lower limit (mV) | Exclusive upper limit (mV) | Midpoint (mV) | Decision |
+| ---: | ---: | ---: | ---: | --- |
+| 1488 | 1198.828 | 1199.634 | 1199.231 | BELOW |
+| 1489 | 1199.634 | 1200.439 | 1200.037 | AMBIGUOUS |
+| 1490 | 1200.439 | 1201.245 | 1200.842 | AT_OR_ABOVE |
+
+Code 1489's midpoint is above 1200 mV while part of its bin is below 1200 mV. A two-state comparison of the midpoint therefore loses useful information. For integer millivolt reference and threshold values, avoid division and rounding by comparing (c+1)×Vref_mV ≤ T_mV×2^n and c×Vref_mV ≥ T_mV×2^n. The products have units of mV·counts; choose a sufficiently wide integer type *before* multiplication. This is a mathematical decision on a simplified converter, not a medical alert algorithm.
+
+**Validity comes first.** Reject malformed codes or invalid acquisition status. Endpoint codes alone do not establish whether a sample clipped: in-range voltage near a rail and over-range input may produce the same returned code. If saturation or range validity cannot be established, preserve the uncertainty instead of inventing an exact voltage. The model above assumes the input actually lies in the nominal range, the reference is exact and the transfer curve ideal. To analyze real decisions, include reference tolerance, settling, offset/gain/linearity error, noise and any sensor calibration error. A band around the threshold designed for these effects may widen the ambiguous region. Hysteresis (separate rising and falling thresholds) can avoid repeated toggling, but does not make uncertain measurements accurate. See the [Analog Devices converter linearity tutorial](https://www.analog.com/en/resources/technical-articles/inldnl-measurements-for-types-of-highspeed-adcs.html) for code-transition and bin-width concepts.
+
+**Independent practice (no sensor required):**
+
+1. Draw an eight-bin staircase for the 3-bit model. Change the threshold to exactly 4 V: code 3 must be BELOW and code 4 must be AT_OR_ABOVE. Explain which endpoint is included.
+2. Implement a three-state decision function with a separate INVALID result. Validate the code range, threshold range and acquisition status first. Choose an arithmetic width based on the supported resolutions and voltage units. Test the 12-bit cases above, a rejected code 4096, an invalid status with code 1489, and the two exact-transition cases from step 1. Assume the threshold lies in [0,Vref] for this exercise.
+3. Independently enumerate test voltages at the lower edge, midpoint and just below the upper edge of each small-model bin. Verify that every returned BELOW or AT_OR_ABOVE is consistent with all inputs represented by that code. Check exact transition thresholds and thresholds within a bin. Deliberately replace the three-state classifier with a midpoint-only Boolean comparison and show the failure on code 3 with T=3.5 V.
+4. Describe why repeating a DC conversion does not automatically recover an exact voltage; averaging and noise behavior require their own assumptions. Before adapting this exercise to a real board, identify the converter's documented transfer convention and how the acquisition system reports range/error status.
+
+The goal is to explain **quantization bin**, **code transition**, **reconstruction**, **threshold comparison**, and **ambiguous decision**, and demonstrate boundary tests before using ADC values in a firmware decision.
+
 ### 8. Sampling, aliasing and timestamps
 
 Taking fs samples/s at uniform interval Ts=1/fs. 50 Hz means one sample every 20 ms; 200 Hz means 5 ms. An ideal band-limited signal can be reconstructed under appropriate sampling theorem assumptions when fs exceeds twice its highest relevant frequency. In practical design, unwanted high-frequency components and a real anti-alias filter transition band mean extra margin.
