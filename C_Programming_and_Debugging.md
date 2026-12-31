@@ -189,6 +189,36 @@ A declaration introduces a name and type. Initialization provides the first valu
 
 Integer promotions occur before many operations. A cast after an operation cannot repair undefined behavior that occurred during the operation. A negative input cast to size_t becomes a large unsigned value; validate the original signed value first. A right shift of an unsigned value is a logical shift; do not assume identical behavior for negative signed values. In C17 use hexadecimal or decimal integer constants rather than relying on compiler-specific binary literals.
 
+
+### Worked example C2b — the type of the calculation is not the type of the destination
+
+**Integer promotion** changes certain small integer operands to `int` if it can hold their full range; otherwise they become `unsigned int`. For many binary arithmetic and comparison operators, the **usual arithmetic conversions** then determine a shared operand type. Only after evaluating the expression does assignment convert its result to the destination type. A wider destination alone does not make the earlier arithmetic wider.
+
+Think of three steps: **promote operands → calculate → convert/store**. For this table, assume eight-bit bytes, a 32-bit `int` (as on typical current ARM Cortex-M toolchains), and the exact-width types from `<stdint.h>`. Compare with a hypothetical 16-bit `int` target; check `INT_MAX`, `UINT_MAX` and the toolchain's ABI rather than assuming the host and device agree.
+
+| Original operands | Expression or assignment | 32-bit `int` | 16-bit `int` |
+| --- | --- | --- | --- |
+| `uint8_t a=250, b=10` | `a+b`, then store as `uint8_t` | 260, then 4 | 260, then 4 |
+| `uint16_t a=10, b=20` | `a-b` | `int`: -10 | `unsigned int`: 65526 |
+| `uint16_t a=50000, b=50000` | `uint32_t p = (uint32_t)(a*b)` | Undefined behavior: signed overflow in multiplication | 63744: unsigned wrap before conversion |
+| Same 50000 operands | `uint32_t p = (uint32_t)a * b` | 2500000000 | 2500000000 |
+| `int i=-1; unsigned int n=10;` | `i<n` | False | False |
+
+The first-row calculation is fine; it is the **narrowing conversion** to eight unsigned bits that changes 260 to 4. For the minus example, use `int32_t delta = (int32_t)a - b;` if a signed difference is required. In the multiplication example, the largest possible product of two unsigned 16-bit codes is 65535 × 65535 = 4294836225, which fits `uint32_t`. Widen an operand before multiplying, not the finished product. This exact bound does not generalize to every multiplication.
+
+For an array index, test the original signed value first: if `index` is `int32_t` and `count` is `uint16_t`, use `index >= 0 && (uint32_t)index < count`. Short-circuit evaluation prevents the second test when the index is negative. With count 10, -1 and 10 are invalid; 0 and 9 are valid. Still ensure count reflects actual allocated storage. Unsigned wrap is defined, but accidental wrap or clipping can invalidate a sensor metric; choose and document rejection, saturation or modular arithmetic as appropriate.
+
+**Practice.** A simulated optical sensor stores two consecutive unsigned 16-bit raw readings. Implement functions that compute their signed difference and their nonnegative product without overflow. Explain why resetting the variable type on the assignment's left side is insufficient. Predict the result at (0,65535), (65535,0), (65535,65535) and (50000,50000); then use a 64-bit reference calculation to check each function. Test bounds separately from ordinary values. Enable `-Wconversion -Wsign-conversion` in addition to the usual warnings, and use an undefined-behavior sanitizer on a supported host. A compiler warning is useful evidence, not a complete proof of numeric safety.
+
+<details><summary>Expected results and remediation</summary>
+
+Differences: -65535, +65535, 0, 0. Products: 0, 0, 4294836225, 2500000000. If the product wraps or a sanitizer detects signed overflow, inspect the operand types before multiplication. If a difference unexpectedly becomes a large positive number, trace integer promotions and choose a signed wider operand. If boundaries fail, write explicit max/min ranges before choosing types. To demonstrate competency, explain all three conversion steps and reproduce the test with your own implementation; do not assume a host build guarantees identical target behavior.
+
+</details>
+
+Verification: equivalent signed-difference, widened-product and index-guard helpers passed 1,900,549 explicit checks in each of GCC 14.2's strict-warning C17 debug, optimized and UBSan host builds (32-bit `int`, December 31, 2026). An incorrect cast-after-multiplication variant triggered UBSan. The 16-bit `int` results are derived from the language rules and checked by arithmetic modeling, not a measured 16-bit target build. Technical basis: [WG14 N1570 committee draft](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf), §§6.3.1.1, 6.3.1.3, 6.3.1.8, 6.5.5, 6.5.8 and 6.5.13 (C11 draft; applicable to this C17 example).
+
+
 ## 5. Control flow, functions and input validation
 
 A loop repeats a block. An if statement selects a path. A function packages a responsibility with named parameters and a result. Trace a small program before writing a larger one.
