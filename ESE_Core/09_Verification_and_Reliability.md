@@ -150,6 +150,27 @@ print(f"PASS: {cases} sequence/capacity pairs")
 
 Expected pairs: 4 × (1+3+9+27+81+243+729) = 4372. This finite exhaustive model check supports only these capacities and input sequences; it does not prove the full C implementation or concurrent behavior. Generalize by checking your real C implementation via a test interface, including rejected values and fixed-width arithmetic.
 
+### 3.1 Testing combinations without testing every configuration
+
+A test may pass for every option individually yet fail when options interact. **Combinatorial testing** selects complete configurations that collectively exercise specified combinations of factor values. A factor is a setting or input characteristic; a level is one of its chosen values. **Pairwise (2-way) coverage** means every feasible assignment to each pair of factors occurs in at least one test. See [NIST SP 800-142, Practical Combinatorial Testing](https://csrc.nist.gov/pubs/sp/800/142/final) and [NIST's testing guidance](https://csrc.nist.gov/projects/automated-combinatorial-testing-for-software/software-testing-methodology/dos-and-don-ts-of-testing). This is input-space coverage, not proof of correct behavior or code coverage.
+
+**Teaching fixture:** a fictional wearable export queue supports USB (A=0) or BLE (A=1), retries disabled/enabled (B=0/1), and a queue with space/full (C=0/1). Initially assume all eight configurations are feasible. Every attempted enqueue with space must add exactly one record and report acceptance; with a full queue it must return FULL, preserve queued records and not silently overwrite them. Check the result, queue contents and count against that contract in every row; transmission and later retry behavior need their own tests.
+
+| Test | A: transport | B: retry | C: queue full | Expected enqueue |
+| --- | --- | --- | --- | --- |
+| 000 | USB | Off | No | Accept |
+| 011 | USB | On | Yes | FULL, unchanged |
+| 101 | BLE | Off | Yes | FULL, unchanged |
+| 110 | BLE | On | No | Accept |
+
+There are three factor pairs (AB, AC, BC), each with four possible binary assignments: 12 distinct pair obligations. Read down each pair of columns: every pair contains 00, 01, 10 and 11. These four tests cover 12/12 pairs, but only 4/8 complete configurations. Testing 000 plus each single setting changed (100,010,001) covers only 9/12 pairs: all three pairs lack 11.
+
+**A bug that escapes:** suppose a hypothetical faulty queue overwrites the oldest record only when BLE, retry enabled and queue full are all true (111). The table never exercises 111. All four tests could pass while that bug remains. Add an explicit risk-based 111 case; use 3-way coverage or exhaustive enumeration of this tiny model when appropriate. Pair coverage alone cannot establish that all faults involving two factors are observed either: the chosen representative values, execution path, test oracle and observable effects matter.
+
+**Constraints change the denominator.** Suppose a different target does not support USB with retries enabled (A=0 and B=1). Only six configurations are feasible for its *supported-operation* contract, and AB=01 cannot appear. The feasible pair universe now has 11 obligations. Deleting row 011 from the original suite leaves 9/11 covered: AC=01 and BC=11 are missing. Add 001 and 111 to restore 11/11; this five-row suite is sufficient, not a claim of minimality. Derive feasible tuples from complete configurations satisfying the constraints, not from a list of individually possible factor values. If a caller can request the unsupported configuration, test its rejection separately; a constraint on supported operation is not permission to ignore malformed inputs. [NIST ACTS user guide 3.2](https://csrc.nist.gov/csrc/media/Projects/automated-combinatorial-testing-for-software/documents/acts_user_guide_3.2.pdf) describes constrained and variable-strength test generation.
+
+**Independent practice:** enumerate all eight configurations on paper, then write a host checker that collects distinct (factor index, value) pairs of assignments for each test row. Use separately nested loops over factor pairs and levels as a reference; report uncovered tuples rather than just the number of rows. Delete a row, add a duplicate, apply the USB constraint, and confirm exactly which obligations are lost or recovered. Inject the fictional 111-only overwrite into a test model and verify the four-row suite misses it while the added 111 test catches it. For a real firmware project, select levels from requirements (including boundary values), document unsupported versus invalid cases, record concrete initial state and expected outputs, and separately test event sequences, resets, real timing and resource limits. Save the factor model, constraints, test matrix and actual outcomes. A 100% 2-way result is an exact statement about this chosen finite input model, not a field reliability estimate.
+
 ## 4. Layered testing: host, simulation, hardware and field
 
 ```mermaid
