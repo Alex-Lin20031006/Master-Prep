@@ -1021,6 +1021,30 @@ flowchart TD
 
 The guard is not a mutex and does not automatically establish thread safety. It only encodes the resource's ownership contract. Destruction must not throw, and if a close operation has reportable errors, expose an explicit completion API in addition to best-effort cleanup. Avoid global initialization order dependencies and long blocking operations in destructors on constrained targets.
 
+#### 11.3.1 Moving ownership is not copying a resource
+
+An **owner** is responsible for cleanup; a **borrower** can use an object only while its lifetime and access contract permit it. On a host, a `std::unique_ptr<T>` from `<memory>` provides exclusive ownership of an object. The default deleter uses `delete` for a single object; a custom deleter can represent a different, compatible resource cleanup operation. Unlike copying an integer, copying an exclusive owner is disallowed. A move can transfer the cleanup responsibility without relocating the underlying object. The expression `std::move(A)` (from `<utility>`) only enables move-aware overloads; by itself it neither frees nor transfers a resource.
+
+Suppose two existing unique pointers A and B own distinct mock objects numbered 1 and 2. Every new object receives a fresh identity. Assume ordinary, nonthrowing cleanup, no shared ownership, no concurrent access and successful creation. Track identities, not numerical addresses, because an allocator may reuse an address.
+
+| Operation (in order) | A owns | B owns | Explicit handoff | Objects cleaned up so far |
+| --- | ---: | ---: | ---: | --- |
+| Start | 1 | 2 | — | none |
+| `B = std::move(A)` | — | 1 | — | 2 |
+| `A.reset()` | — | 1 | — | 2 |
+| A acquires fresh object 3 | 3 | 1 | — | 2 |
+| `raw = A.release()` | — | 1 | 3 | 2 |
+| `B.reset(raw)`; discard the raw handoff variable | — | 3 | — | 2, 1 |
+| `B.reset()` | — | — | — | 2, 1, 3 |
+
+The move assignment disposes of B's previous object and makes A empty. Resetting an empty owner does nothing to a resource. In contrast, `release()` returns the pointer and removes automatic cleanup responsibility **without destroying the object**; the recipient must adopt it or perform the appropriate cleanup. In this table the raw handoff uses the same default deletion policy, and no other owner holds that pointer. Prefer direct moves to explicit raw handoffs. Never adopt `A.get()` into another owning pointer, or call `A.reset(A.get())`; an observation is not a transfer, and the latter can leave a stored pointer referring to a destroyed object. Merely checking that an address is non-null is not a lifetime check.
+
+At an interface, choose a reference when the receiver only needs to use a live object, a pointer for a potentially absent borrowed object, and a by-value unique pointer when the receiver needs ownership. A unique pointer passed by reference can be reseated by the receiver; reserve this interface for a real change of ownership state. For a resource that is tied to a fixed address or an in-flight transfer, keep the guard nonmovable unless relocation of the **guard's responsibility** is explicitly safe. This is why the existing mock session in §11.5 deliberately forbids moving as well as copying.
+
+**Independent host lab:** create a mock object that records its identity when destroyed. Reproduce the table in a small C++17 program, count each destruction exactly once, and try empty-owner reset, overwriting a nonempty destination, moving from an empty owner and normal scope exit. For a negative compile-only test, attempt to copy a unique pointer in a separate translation unit and expect compilation to fail. Do not execute double-delete/dangling-pointer examples. An address that still appears unchanged after cleanup does not prove validity. Use the actual compiler and sanitizers for your experiment; the table is a conceptual trace, not a target timing or allocation test.
+
+Read [WG21 N4659 §23.11.1.2.1–5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf) (C++17-era working draft, `unique.ptr.single`) for constructors, cleanup, assignment and observers/modifiers, and §23.2.5 for `std::move`. For interface design, see [C++ Core Guidelines R.32–R.33](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-uniqueptrparam). On a constrained MCU, the choice to permit allocation, use a fixed pool, or forbid movable handles is a target-specific engineering policy: verify the resource's lifetime, failure behavior, storage and execution-time budget instead of assuming that this host pattern is suitable.
+
 ### 11.4 Compile-time abstractions
 
 A function template or class template is a family of definitions parameterized by types or values. The compiler instantiates the specializations used. A template class Batch<T,Capacity> can hold typed values with capacity known at compile time, and static_assert can reject zero capacity or unsupported element types. A constexpr function can be evaluated at compile time when called in a constant-expression context; merely labeling it constexpr does not guarantee that every call happens at compile time. enum class keeps enumerator names scoped and prevents many accidental integer conversions. [[nodiscard]] can warn that a returned status is ignored; callers still need a real error-handling path.
