@@ -92,6 +92,32 @@ flowchart LR
   class C,D,E activeStage;
 ```
 
+### Worked L3a: choose a sleep state by energy AND deadlines
+
+Consider a fictional wearable with a known **idle window** H (ms): from the end of one sample's processing until the processor must be ready for the next scheduled job. It can schedule the wake transition before the deadline. Assume a single sleep state per window, constant power in each stage, no early events when calculating energy, and a separate 2 ms worst-case processing budget for an urgent asynchronous event. The numbers below are invented, not MCU specifications.
+
+| State | Entry time × power | Residency power | Exit time × power | Entry + exit energy |
+| --- | --- | ---: | --- | ---: |
+| Shallow | 0 ms | 2.0 mW | 0 ms | 0 µJ |
+| Medium | 1 ms × 3 mW | 0.8 mW | 1 ms × 2 mW | 5 µJ |
+| Deep | 1 ms × 3 mW | 0.2 mW | 4 ms × 4 mW | 19 µJ |
+
+**Residency** is the time actually spent asleep between transitions in this model. Since mW × ms = µJ, the scheduled-window energy is E = entry energy + exit energy + residency power × (H - entry time - exit time). Reject a state when H is shorter than its two transitions; never compute negative residency. This version uses full transition energy, not the extra transition energy of L3: treating those transitions as sleep time as well would count energy twice.
+
+| H (ms) | Shallow (µJ) | Medium (µJ) | Deep (µJ) | Lowest energy before other constraints |
+| ---: | ---: | ---: | ---: | --- |
+| 2 | 4 | 5 | Infeasible | Shallow |
+| 10 | 20 | 11.4 | 20 | Medium |
+| 24 | 48 | 22.6 | 22.8 | Medium |
+| 25 | 50 | 23.4 | 23 | Deep |
+| 30 | 60 | 27.4 | 24 | Deep |
+
+At H=30, deep sleep is the energy winner, but only 25 ms are spent in its low-power residency; its planned wake transition begins at t=26 ms. Compare actual response latency separately. If an external sensor event can arrive even during entry, and this fictional MCU must finish that entry before waking, its worst-case wake delay is entry + exit (5 ms for deep). An urgent event with a 4 ms event-to-completion deadline allows only 4-2=2 ms for wake-up. Medium passes exactly (1+1+2=4 ms), deep fails (1+4+2=7 ms). The deadline is not the same as H. Likewise, reject any state that cannot preserve necessary RAM or service a required wake source, even when its energy looks excellent. In real hardware, budget interrupt dispatch, clock stabilization, peripheral resume, scheduler delays and uncertainty in addition to useful work; a zero-margin arithmetic result is not a measured guarantee.
+
+Real systems make this distinction between time worth spending asleep and response latency. See [Linux 6.14 CPUIdle: the idle loop](https://docs.kernel.org/6.14/admin-guide/pm/cpuidle.html) and [Zephyr system power management](https://docs.zephyrproject.org/latest/services/pm/system.html), including its [power-state binding](https://docs.zephyrproject.org/latest/build/dts/api/bindings/power/zephyr,power-state.html). Their residency and exit-latency definitions are platform/API-specific; do not substitute the exercise's residency or transition sums directly for those parameters. The next timer is an upper bound on idle duration, not a promise that an external input will not wake the device earlier.
+
+**Independent exercise:** Build a small state-selection function that rejects unavailable/too-short/too-late states, compares total energy among the remaining states, and reports no feasible state explicitly instead of blindly selecting deep sleep. Define a tie rule (e.g. lower wake latency). Predict H=3, H=24, H=25 first; then evaluate H=30 with the 4 ms deadline and with deep sleep unavailable. Check the answer by constructing a separate millisecond-by-millisecond power timeline and summing it. Inject a wake event during entry to test your latency calculation. When you eventually have a board, measure entry, residence, exit, and interrupt-to-completion separately against explicit time and energy requirements; a host model cannot establish a target's wake capability, current, or worst-case latency.
+
 **Worked L4: radio batching.** Suppose a radio activation costs 0.3 mJ and each transmitted record adds 0.02 mJ. 100 separate activations cost 100×(0.3+0.02)=32 mJ. Ten batches of ten cost 10×(0.3+10×0.02)=5 mJ. The trade-off is latency, buffer memory, and the impact of a lost batch. If an urgent event has a deadline of 20 ms, do not treat arbitrary buffering as acceptable.
 
 Other strategies: use a timer or interrupt instead of spinning, use supported DMA to transfer data, gate clocks to unused peripherals, reduce unnecessary logging, and configure nearby sensors to signal significant events when the product requirements allow. Measure each change: more compact code is not automatically more energy efficient.
