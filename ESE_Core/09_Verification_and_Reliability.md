@@ -268,6 +268,35 @@ For algorithm A mean 10 ms, algorithm B mean 8 ms with maximum 40 ms, deadline 2
 
 Separate **estimated**, **simulated**, and **measured** values in reports. Never replace a measurement with a theoretical number without labeling the difference.
 
+### 6.3 Measuring a periodic workload without hiding the backlog
+
+If a sensor produces data every 10 ms, its next sample does not normally wait for your firmware to finish the previous calculation. A benchmark that sends a new request only when the previous one finishes (**closed-loop load**) can therefore understate delays in a fixed-rate input stream (**open-loop load**). In particular, a stall can prevent the benchmark from generating or measuring the very operations that would have waited during that stall. This measurement bias is called **coordinated omission**. The [HdrHistogram project's documentation](https://github.com/HdrHistogram/HdrHistogram/blob/master/README.md) discusses this issue and corrections under a known expected interval; a correction based on an assumed workload is not a replacement for recording the actual schedule.
+
+**Original teaching model.** Six jobs arrive at fixed releases 0,10,20,30,40,50 ms. A single non-preemptive FIFO worker is initially idle; the service durations are [35,2,2,2,2,2] ms. Assume unlimited waiting space for this small trace, no other overhead and one result per job. A job meets its 10 ms response deadline if completion minus release is at most 10 ms. For each row, start=max(release, previous completion), completion=start+service.
+
+| Job | Release (ms) | Start (ms) | Completion (ms) | Queue wait (ms) | Response (ms) | Deadline |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 0 | 0 | 0 | 35 | 0 | 35 | Miss |
+| 1 | 10 | 35 | 37 | 25 | 27 | Miss |
+| 2 | 20 | 37 | 39 | 17 | 19 | Miss |
+| 3 | 30 | 39 | 41 | 9 | 11 | Miss |
+| 4 | 40 | 41 | 43 | 1 | 3 | Meet |
+| 5 | 50 | 50 | 52 | 0 | 2 | Meet |
+
+Timing only each worker's computation yields [35,2,2,2,2,2] ms and says one of six jobs exceeded 10 ms. The actual response times show four misses of six. A closed-loop generator that waits for completion before issuing the next job also observes no queue wait in this model, but it did not deliver the specified periodic workload. Service time and response time are distinct measurements; the former is useful for optimization, not a substitute for the latter.
+
+For illustration, define the empirical nearest-rank percentile as the ordered observation at one-based rank ceil(pN), for 0<p<=1 and N>0. The sorted response times are [2,3,11,19,27,35]; p50=11 ms by this convention and p99=35 ms. Other percentile estimators may interpolate, and six observations give little information about rare tail events. The [NIST handbook on percentiles](https://www.itl.nist.gov/div898/handbook/prc/section2/prc262.htm) discusses alternative estimation methods; the nearest-rank convention here is the explicitly chosen empirical definition.
+
+**Real firmware measurement contract.** Store an expected sequence ID and release timestamp, start timestamp, completion timestamp and terminal status. Use a clock with known resolution and wrap behavior. Account separately for schedule lateness, lost/dropped jobs, timeouts, unfinished jobs and instrumentation loss. An expected job dropped by a full queue is not a fast zero-latency completion. Under a requirement that every scheduled job produce a result by its deadline, count dropped jobs and verified deadline expirations as misses; report unknown records separately when evidence is insufficient. Report latency percentiles on actual completed records with their denominator, alongside the full expected-job outcome counts. If the device intentionally coalesces jobs or changes its sample rate, define a different requirement rather than silently removing those expected arrivals. Timer-driven Linux latency tools such as [timerlat](https://docs.kernel.org/5.18/trace/timerlat-tracer.html) measure wakeup relative to the intended timer expiration; this is a distinct metric from end-to-end wearable processing.
+
+**Independent practice.** Keep the same releases/deadline and change service times to [2,2,25,2,2,2]. Build a small host model using two approaches: recurrence and a per-tick FIFO simulation. Compare all timestamps, queue waits, deadlines and the outcome ledger after each job. Exercise an exactly-on-deadline completion, an initially empty stream, repeated long jobs, bounded queue overflow and a missing trace record, with clearly specified behavior for each extension. Check actual target behavior separately.
+
+<details><summary>Worked answer</summary>
+
+The completion times are [2,12,45,47,49,52] ms; response times are [2,2,25,17,9,2] ms. Jobs 2 and 3 miss the deadline. A measurement starting at worker dispatch instead of release would miss the queued delay in job 3 and count only one long service. No simulated result demonstrates a physical MCU's actual latency or field reliability.
+
+</details>
+
 ## 7. Reproducibility and graduate research
 
 Read a paper and summarize in five points:
