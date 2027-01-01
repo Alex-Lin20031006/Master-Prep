@@ -447,6 +447,40 @@ For a Python reference, [Python 3.12 graphlib.TopologicalSorter](https://docs.py
 
 Dijkstra's algorithm uses a priority queue and assumes nonnegative edge weights. It is useful as an algorithm exercise on a network cost graph. With negative weights, choose another suitable algorithm and determine whether reachable negative cycles make minimum distances unbounded.
 
+### 8.1 Disjoint-set union: incremental undirected connectivity
+
+Suppose a simulated sensor gateway inventories six fixed node IDs, 0–5, and receives a stream of undirected link additions. We want to know whether two nodes belong to the same connected component without searching the entire link graph each time. **Disjoint-set union (DSU)**, also called **union-find**, stores a partition: every node belongs to exactly one group, and groups can merge. It answers connectivity for this addition-only graph, not routing, link quality, direction or actual radio availability.
+
+Use two arrays of length n and a count of components. Initially parent[i]=i, size[i]=1 and count=n. A **root** is a node whose parent is itself. The root represents the whole component; its ID need not be the smallest member. Size is meaningful only at roots. Validate both IDs before accessing arrays or changing any parent link (including compression).
+
+| Operation | Contract |
+| --- | --- |
+| Find | Follow parent links until a root is reached. Optionally make every visited non-root node point directly to that root (**path compression**). |
+| Connected | Find both roots; return whether they agree. Finding may modify parent links, even though the logical partition is unchanged. |
+| Union | Find u and v's roots. If equal, return ALREADY_CONNECTED without changing count or root sizes. Otherwise attach the smaller component's root to the larger root, add its size to the surviving root's size, and decrement count once. |
+| Invalid ID | Report INVALID before either find; leave arrays, count and any documented output unchanged. |
+
+**Trace.** Use union by size and, only for equal sizes, make the smaller root ID the parent. The parent array is in physical ID order 0–5; the graph edges themselves are not stored by DSU.
+
+| Operation | Parent array | Root IDs : sizes | Components |
+| --- | --- | --- | ---: |
+| Initialize | [0,1,2,3,4,5] | 0:1, 1:1, 2:1, 3:1, 4:1, 5:1 | 6 |
+| Union(0,1) | [0,0,2,3,4,5] | 0:2, 2:1, 3:1, 4:1, 5:1 | 5 |
+| Union(2,3) | [0,0,2,2,4,5] | 0:2, 2:2, 4:1, 5:1 | 4 |
+| Union(4,5) | [0,0,2,2,4,4] | 0:2, 2:2, 4:2 | 3 |
+| Union(0,2) | [0,0,0,2,4,4] | 0:4, 4:2 | 2 |
+| Find(3) | [0,0,0,0,4,4] | 0:4, 4:2 | 2 |
+| Union(3,5) | [0,0,0,0,0,4] | 0:6 | 1 |
+| Find(5), then Union(1,5) | [0,0,0,0,0,0] | 0:6 | 1 |
+
+Before Find(3), the internal path is 3 → 2 → 0; full compression changes parent[3] to 0 but does not merge anything. Parent links are **not** necessarily actual network links. In Union(3,5), attach root 4 to root 0 rather than attaching raw argument 5; otherwise other members of the component could remain disconnected. Union(1,5) is already connected: decrementing count again would falsely report zero components.
+
+**Understanding the bound.** Each time a node becomes one level deeper due to a weighted union, its component size at least doubles. Starting from one, this can happen at most floor(log2 n) times for n≥1; compression never increases that depth. Thus the individual root walks are O(log n) worst case for union by size, with O(n) array storage and O(1) extra state for an iterative, two-pass full compression implementation. The stronger amortized analysis of weighting with path compression gives near-constant work per operation over a sequence (inverse Ackermann growth); it is not a constant latency promise. See [Princeton Algorithms, §1.5](https://algs4.cs.princeton.edu/15uf/) and [MIT 6.046J Lecture 16, disjoint sets](https://ocw.mit.edu/courses/6-046j-design-and-analysis-of-algorithms-spring-2012/dbbca5218779336114dcd3b3195e7783_MIT6_046JS12_lec16.pdf). For example, two arrays of 64 uint16_t entries require 256 bytes on a target with 8-bit bytes, before the count and other storage. Ensure n and all root sizes fit the chosen types. A 0-node initialization has count zero and no legal find/union IDs.
+
+**When links disappear:** after adding (0,1) and (1,2), removing (1,2) disconnects node 2 unless another path exists. DSU cannot split its group. Keep the real edge set and rebuild from the remaining links or use an appropriate dynamic connectivity algorithm. An ALREADY_CONNECTED result does not imply a physical link was redundant forever; that edge may matter after another edge disappears. Do not use addition-only DSU to report current connectivity of a live lossy BLE network. Likewise a DSU representative is not a stable device identity.
+
+**Independent implementation:** implement the fixed-capacity contract in C without recursion or allocation during operations. First use non-compressing find, then add two-pass compression: walk to the root; traverse the original path again, saving each next parent before changing it. Check the trace and compare every pair after each operation with independent BFS on the original edge list. Include self-links, duplicate edges, disconnected groups, invalid IDs (especially valid first ID and invalid second ID), zero nodes, equal-size merges and all nodes connected. Verify root sizes against actual group membership, root count, bounded depth, no mutation for invalid input, and that find does not alter connectivity. Intentionally decrement count for an already-connected pair or link a raw argument instead of the losing root; tests should catch both. For real firmware, separately choose ownership/synchronization (compressed queries are writes), memory limits, link expiration behavior and measured target timing.
+
 ## 9. Choosing a structure under embedded constraints
 
 | Requirement | First candidate | Advanced alternative |
