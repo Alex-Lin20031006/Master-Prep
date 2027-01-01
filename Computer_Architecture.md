@@ -707,6 +707,28 @@ Actual protocols may include additional states, transient states, different topo
 
 **A11. False sharing.** Two threads repeatedly update separate eight-byte counters located in a single 64-byte coherence line. The values are logically separate but the write ownership may move back and forth. Each thread can accumulate locally and merge periodically or arrange data in separate cache lines when the platform supports it. Padding trades memory footprint for less ownership traffic; measure both.
 
+#### 13.1 Trace false sharing before changing a data layout
+
+For a multicore sensor gateway, suppose core 0 alone increments a received-record counter and core 1 alone increments a processed-record counter. They update different objects; no other thread accesses them until both workers have finished, with appropriate synchronization before reading final results. Assume a simplified coherent, write-allocate, write-invalidate model with two private caches and 64-byte lines, initially absent, no eviction, no reads except the increment's own read, no other traffic. Count **write-ownership acquisitions** when a core first obtains a line for writing or takes it from the other core; count **handoffs** only when a previous owner changes. These are abstract events, not bus messages or cycles.
+
+Two naturally aligned eight-byte counters at addresses 0x1000 and 0x1008 share the line starting at 0x1000. Move the second to 0x1040 and the two lines are separate. Use the same six increments in each layout (the actual scheduling of writes is fixed for this example).
+
+| Step | Writer | Counter values (received, processed) | Shared line owner | Separate line owners (received, processed) |
+| --- | --- | --- | --- | --- |
+| Start | — | (0, 0) | — | (—, —) |
+| 1 | Core 0 | (1, 0) | 0, first acquisition | (0, —), first acquisition |
+| 2 | Core 1 | (1, 1) | 1, handoff | (0, 1), first acquisition |
+| 3 | Core 0 | (2, 1) | 0, handoff | (0, 1) |
+| 4 | Core 1 | (2, 2) | 1, handoff | (0, 1) |
+| 5 | Core 0 | (3, 2) | 0, handoff | (0, 1) |
+| 6 | Core 1 | (3, 3) | 1, handoff | (0, 1) |
+
+Both layouts compute the same result. The shared-line layout has six acquisitions and five handoffs; the separate layout has two acquisitions and no handoffs. Now group the increments as 0,0,0,1,1,1: the same shared line needs just two acquisitions and one handoff in this model. The effect depends on access order, not merely the presence of adjacent counters. Two read-only copies may coexist in a real coherence protocol; a frequently written field can also invalidate another core's copy of an unrelated *read-only* field on the same line. A reader can therefore suffer false sharing even though it never writes. See [Cornell CS 3410, Cache Coherency, Spring 2026](https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/cachecoherency.html) and [Linux kernel documentation, False Sharing, v6.11](https://docs.kernel.org/6.11/kernel-hacking/false-sharing.html).
+
+**Independent practice:** Build a host trace model mapping each naturally aligned counter address to floor(address / line size), retaining the last writing core for each line. Compare acquisitions against a simpler reference which groups the writes by line and counts runs of consecutive equal core IDs in each group. Test no writes, one core only, alternating writers, long batches, and two addresses on opposite sides of the line boundary. For a 64-byte line, addresses 56 and 64 are separate, whereas 48 and 56 are not. Confirm both final counter values against an uncached tally; changing the count key to individual variable address should incorrectly hide the five handoffs above. This model omits readers, transient protocol states, cache capacity and thread migration.
+
+**Engineering check:** On a supported coherent multicore Linux target, compare adjacent counters, deliberately line-isolated counters and local aggregation under the same validated work, core placement, compiler, timing region and repeat count. Check actual addresses and coherence-line size rather than just inserting an assumed 64-byte padding field; allocator alignment and object stride matter. Inspect generated code so compiler removal or aggregation of stores does not invalidate your comparison. Linux documents tools such as `perf c2c` and layout inspection with `pahole`; platform support and access permissions vary. Report elapsed time and available coherence evidence separately, along with memory footprint. Padding does not repair data races, and this trace does not predict a speedup or establish behavior on a single-core MCU.
+
 A plain counter++ is a read-add-write and can lose increments when unsynchronized. At the C language level a data race on ordinary shared memory is undefined behavior. Hardware coherence does not fix that. Use a mutex or appropriate atomics. A producer publishing a data-ready flag must establish the intended synchronization with the consumer; C volatile is not a replacement. See [OS, RTOS and concurrency](ESE_Core/03_Embedded_Software_and_Linux.md) for mutexes and atomic operations.
 
 <a id="arch-08"></a>
