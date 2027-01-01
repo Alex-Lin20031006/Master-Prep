@@ -234,6 +234,29 @@ A heap data structure is unrelated to the memory-allocation heap.
 
 **Worked heap trace.** In heap array [2,5,7,9], insert 1 at index four. Compare with parent index 1 (5), swap; compare with parent index 0 (2), swap. The resulting heap [1,2,7,9,5] meets the parent ordering rule.
 
+#### Worked heap removal: fixed capacity and equal-priority records
+
+A **priority queue** returns the item with the best priority, not necessarily the oldest item. In this min-heap example, smaller numbers are more urgent. Suppose the array has a fixed capacity C and currently holds n records in indices [0,n). We must preserve both the heap property and the valid range. Return an explicit FULL status without changing the existing records when n=C; on removal, return EMPTY without reading index 0 or changing the caller's output when n=0.
+
+To remove the minimum from a nonempty heap, save the root, move the last record to the root (if any remain), and reduce n. A **sift-down** repairs the heap by comparing with the smaller existing child and swapping only when that child precedes the current record. The chosen child's former subtree may now need repair, so continue from that index. Other subtrees remain heaps. Taking the larger child could leave the smaller child below a parent that is too large. See Morin's [Open Data Structures, §10.1](https://opendatastructures.org/ods-cpp/10_1_Implicit_Binary_Tree.html) for the array heap construction and analysis; this exercise deliberately uses fixed capacity rather than dynamic resizing.
+
+| Action | Logical heap array | Explanation |
+| --- | --- | --- |
+| Start | [1,4,2,8,7,3,9] | Root is minimum; the entire array need not be sorted |
+| Remove and replace | [9,4,2,8,7,3] | Return value 1; old last slot is now outside [0,n) |
+| Compare children 4 and 2 | [2,4,9,8,7,3] | Exchange root with index 2 (smaller child) |
+| Compare only child 3 | [2,4,3,8,7,9] | Index 2 has left child 5 but no right child; repair ends |
+
+**Index safety in C.** Using a nonnegative index type such as size_t, check i < n/2 (integer division) before calculating left = 2*i+1. This condition guarantees the left child is within [0,n), so the calculation itself is representable. If left < n−1, there is a right child at left+1; otherwise do not read that slot. Only subtract one from n when n>0, and only compute the insertion parent when i>0. With capacity zero or one, the same guards handle empty/singleton without reading an invalid child. Capacity must represent actual allocated slots; a valid arithmetic index does not prove a pointer or allocation is valid.
+
+A heap with priorities alone does not promise first-in-first-out order for equal priorities. One design is to store (priority, enqueue sequence, payload), compare priority first, then smaller sequence. The sequence is a unique, increasing logical ID in a single epoch; define a policy before it can wrap or be reused. Compare keys directly rather than subtracting them in a narrow signed type. This tie-break approach is also explained in the [Python heapq implementation notes](https://docs.python.org/3/library/heapq.html#priority-queue-implementation-notes). Do not compare arbitrary payloads or use a wrapping timer value as an unlimited sequence.
+
+For five telemetry requests arriving A:2, B:1, C:1, D:3, E:1 (numbers are priorities), the extraction order with the stated tie-break is B, C, E, A, D. A request that arrives later with smaller priority can precede all waiting records; FIFO applies only within equal priority among pending records. A continuously replenished high-priority workload could starve a lower-priority record.
+
+**Independent implementation.** Use a five-slot C array, no dynamic allocation. Implement push and pop with explicit status and test empty, singleton, full rejection, two children, only left child, duplicate priorities, and repeated fill/drain cycles. Independently compare the complete output with a linear-scan reference queue that selects the lowest priority and earliest arrival; after every change check the parent order and ensure no accepted record is lost or repeated. Reproduce the table above with a deliberately incorrect larger-child swap and observe that the invariant fails. Try a sixth request F:0 when the five items above are pending: FULL must preserve the original five. Explain why a separate cancellation/priority-update operation needs its own repair policy.
+
+Sift-up/down uses at most the tree height in exchanges, so for n≥2 the work is O(log n) and fixed-array storage is O(C), with O(1) auxiliary state in an iterative algorithm. This does not establish actual execution time, thread safety, or a real-time scheduling guarantee. Compare a heap with a simple fixed array and linear minimum scan for the expected small queue sizes; measure target timing and account for synchronization separately.
+
 ## 7. Searching and sorting
 
 Linear search scans every element until a match. Binary search eliminates half of a sorted random-access search space on each iteration. The interval [lo,hi) includes lo and excludes hi.
