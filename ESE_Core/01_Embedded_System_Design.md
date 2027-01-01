@@ -552,6 +552,31 @@ Valvano/Yerraballi's publicly available Chapter 10, Table 10.2, presents a four-
 
 A watchdog should be serviced only when meaningful health/progress conditions are satisfied. An independent task that services it regardless of main work health can defeat its purpose. Recover reset cause and initialize output behavior according to the product's documented requirements. A watchdog is not a replacement for timing analysis, robust drivers or safety design.
 
+### Worked E10a: keep a valid configuration through an interrupted save
+
+A wearable may need to remember a sampling rate after a reset. RAM alone does not provide persistence. **Nonvolatile storage** retains information without power, but a write may be interrupted. A **torn write** is an incomplete storage operation; the bytes left behind need not form a valid record. Ordinary flash often requires erasing a larger unit before programming it. Erasing the only valid copy before saving its replacement creates a window in which neither version is recoverable.
+
+Use a two-slot *teaching model* for one synthetic configuration, not a flash-driver implementation. Each slot is in an independent erase unit and stores a format identifier, generation number, length, payload (here a sampling rate), integrity check over the header and payload, and a separate commit indication. Assume one serialized writer, nonwrapping generations, reliable reads of the untouched slot, durable ordered completion of storage operations, and a storage contract that rejects any incomplete new record (including an interrupted erase or commit indication). An interrupted erase may also leave a still-valid older record; it must not produce a valid newer one. These are model assumptions, not universal flash guarantees.
+
+Start with slot A committed at generation 7, 100 samples/s, and slot B committed at generation 6, 50 samples/s. Save 20 samples/s at generation 8 in B, preserving A until the replacement is committed. Boot recovery first validates format, bounded length, allowed settings, commit indication and integrity, then chooses the highest valid generation.
+
+| Power loss at this stage | Slot A | Slot B | Restored sampling rate |
+| --- | --- | --- | ---: |
+| Before erasing B | g7 valid | g6 valid | 100 samples/s |
+| While erasing B or immediately after | g7 valid | older or invalid | 100 samples/s |
+| During body/header write | g7 valid | incomplete | 100 samples/s |
+| Body and check written, commit not complete | g7 valid | g8 uncommitted | 100 samples/s |
+| New g8 commit durable | g7 valid | g8 valid | 20 samples/s |
+| Power lost before success is reported to caller | g7 valid | g8 valid | 20 samples/s |
+
+The **commit point** is the storage event after which recovery may expose the new version, not the moment the caller sees a success message. If a reset happens after this point but before acknowledgment, read back the recovered state rather than assuming that the save failed. After reboot, determine the active slot by scanning valid records; do not rely on an active-slot variable that existed only in RAM. The next update targets the other slot. If neither record is valid, signal missing/corrupt configuration and use a documented safe fallback or refuse to start. A tied or ambiguous generation needs an explicit recovery policy; this exercise deliberately excludes wraparound.
+
+Real flash needs driver-specific erase/program alignment, error detection and completion guarantees. A CRC can catch many accidental corruptions but can collide, does not authenticate data, and alone cannot guarantee that a write is atomic. A commit marker placed in an unsupported programming unit or read without checking errors can invalidate this model. Check the actual chip manual and errata for interrupted writes, ECC, permitted reprogramming, endurance, erase size, execution stalls and brownout behavior. Prefer a documented, tested storage library instead of inventing a flash format for production. For security-sensitive counters, keys or configuration, also specify authenticated protection, rollback/replay policy and recovery; this simple sampling-rate example is not such a mechanism.
+
+**Independent host exercise:** write a fake persistent store with two slots, explicit durable stages, and a reset that discards all RAM state. Inject a reset before/during each stage, including a cut after durable commit but before acknowledgment. Check that recovery returns exactly the last committed configuration, never an uncommitted one. Repeat across successive updates starting from two valid slots and from an empty store. Deliberately change the target to the current active slot, and separately remove the commit check; your tests should catch lost or premature configuration. Include bad length, invalid sampling rate, failed integrity check and both slots invalid cases. When implementation moves to hardware, repeat power-interruption tests under the actual storage contract; this host model does not prove electrical resilience.
+
+For a practical example of the ordering principle, [Zephyr NVS documentation](https://docs.zephyrproject.org/latest/services/storage/nvs/nvs.html) describes writing data before metadata and ignoring records with missing or invalid metadata on initialization; its optional payload CRC is separate. [ST AN4894 Rev. 12 (July 2026), EEPROM emulation robustness](https://www.st.com/content/st_com/en/technical-documents/an4894-how-to-use-eeprom-emulation-on-stm32-mcus-stmicroelectronics_asset/chunk-003-topic-an4894-high-cycle-data-area-of-flash-memory.html) explains device-dependent interruption, CRC/ECC, recovery and real-time limitations. This two-slot trace is an original simplified contract, neither an implementation of Zephyr NVS nor a guarantee for the STM32 part you will use.
+
 ## 11. Board bring-up and debugging practice
 
 Before connecting hardware, read its schematic, supported supply, pin assignments, debug interface and peripheral datasheets. The [power/PCB notebook](05_Low_Power_Embedded_Design.md) covers controlled low-voltage board bring-up and appropriate measurements.
