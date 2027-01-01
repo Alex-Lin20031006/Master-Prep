@@ -212,6 +212,30 @@ Unlike a single universal device register protocol, each peripheral's datasheet 
 
 Use a verified register such as an identification register when the actual manual provides one. Save logic analyzer traces on real hardware, but do not claim hardware observation from the host mock.
 
+### Worked SPI example: trace a real register read before touching hardware
+
+For a concrete sensor example, consider the ADXL345 three-axis accelerometer (not a hardware requirement for your project). Its [Rev. G datasheet, pp. 14–16 and 27](https://www.analog.com/media/en/technical-documentation/data-sheets/adxl345.pdf) defines four-wire SPI with clock idle high, CPOL=1/CPHA=1 (mode 3), data updated on falling edges and sampled on rising edges. The specified 5 MHz maximum assumes the stated electrical loading and timing conditions; select the clock from the actual board requirements. The manufacturer [no-OS command definitions](https://github.com/analogdevicesinc/no-OS/blob/main/drivers/accel/adxl345/adxl345.h) confirm the command fields: bit 7 = read (1) or write (0); bit 6 = multiple-byte transfer (1); bits 5:0 = register address. This is a device protocol, not an SPI-wide convention.
+
+In four-wire full-duplex SPI, each transmitted byte also clocks one received byte, even if one direction is irrelevant. For a **burst read** (one transaction addressing consecutive registers), the controller sends a single command, then clocks the six measurement bytes. For this device there is no extra turnaround byte to discard after the command. To start at DATAX0 (0x32), combine 0x80 | 0x40 | 0x32 = 0xF2, and keep CS low for all seven bytes.
+
+| Byte index | MOSI (controller transmits) | MISO (controller receives, invented example) | Meaning |
+| ---: | --- | --- | --- |
+| 0 | F2 | ignore | Read command; no measurement in this position |
+| 1 | 00 | 2C | DATAX0, low byte |
+| 2 | 00 | 01 | DATAX1, high byte |
+| 3 | 00 | 38 | DATAY0, low byte |
+| 4 | 00 | FF | DATAY1, high byte |
+| 5 | 00 | 00 | DATAZ0, low byte |
+| 6 | 00 | 01 | DATAZ1, high byte |
+
+The six transmitted zero bytes are filler used to generate clock edges, not six additional discarded receive bytes. The sensor's response comes **during** those clocks. A full-duplex API that returns seven bytes includes the ignored first byte; an API that separately returns only the payload may instead return six. Know the API contract before choosing an array index. At 2 MHz, 7 × 8 / 2 MHz = 28 µs of ideal clock time, before chip-select setup/hold, software overhead and scheduling. If an API automatically toggles CS between its write and read calls, a command-only call followed by a separate receive call is not this transaction.
+
+Assuming the sensor is configured for right-justified signed output (check DATA_FORMAT first), join each low/high pair as u = low + 256 × high. Interpret as signed by subtracting 65536 if u ≥ 32768. In C, perform the assembly and signed subtraction in a type wide enough for 65535 and −65536 (for example, int32_t), rather than relying on unsigned wrap or an out-of-range signed conversion. The invented raw X/Y/Z counts are +300 (0x012C), −200 (0xFF38), +256 (0x0100). See [ADI AN-1077, data construction](https://www.analog.com/en/resources/app-notes/an-1077.html) for format and scale; counts are not acceleration in g until the configured sensitivity and calibration are applied. Do not assume the host is little-endian or cast an arbitrarily aligned byte buffer into a signed integer pointer.
+
+**Build and test before connecting a board.** First trace the complete TX/RX bytes for a single-byte DEVID read (command 0x80, expected device byte 0xE5), then a six-byte burst. Write a mock that checks the exact command, CS boundaries and length and returns the invented seven-byte RX sequence, with an arbitrary nonzero ignored first byte. Confirm all three signed values; independently test payload FF FF 80 FF 00 01 (−1, −128, +256), negative limits supported by the selected configuration, short/incomplete response, and unchanged output on transport failure. Try the deliberate wrong offset, swapped high/low bytes and missing multibyte bit; the checks must fail. A physical FIFO read can also change device state; consult the datasheet's p. 21 FIFO retrieval rules, including the required 5 µs gap before the next FIFO or FIFO-status read. A retry after uncertain execution is not automatically safe.
+
+**Engineering evidence:** A successful host mock establishes command construction, response alignment and signed decoding only. On actual hardware, capture CS, SCK, MOSI and MISO over the entire transaction; confirm clock mode, byte count, setup/hold and register response against the manual. Record board, configuration, tool settings and failed cases; separately validate data freshness, physical scale and sensor calibration.
+
 ## 6. I2C: addressing, acknowledgment, and transactions
 
 I2C uses SDA and SCL and normally open-drain signaling with pull-up resistors. Open-drain outputs actively pull low; high is established by the pull-up. Choose pull-up and interface voltage according to all connected devices, bus capacitance and the chosen speed mode.
