@@ -492,6 +492,38 @@ At 0.8, A, B, G are accepted. N=8, R=6, A=3, P=2, E=3; 37.5% fresh coverage, 33.
 **Path to reproducible wearable research.** An independently published dataset, [PhysioNet Wrist PPG During Exercise v1.0.0](https://physionet.org/content/wrist/1.0.0/) ([original dataset paper](https://doi.org/10.3390/data2010001)), includes wrist PPG, motion channels and reference chest ECG beat annotations from eight participants during exercise. Follow its license and citation terms. Use only paired, time-aligned reference windows for calculating error; check the annotations' time origin, sample units, activity groups and alignment rather than matching array indices blindly. The cycling PPG has already undergone offline zero-phase filtering, so do not claim that those records prove a causal on-device filter's latency or raw-signal performance. In a first study, compare a baseline to a motion-aware gate at a common schedule using held-out participants, report coverage and conditional error for each activity and participant, and distinguish offline replay from real-device acquisition and resource measurements. A small dataset cannot establish population-wide or clinical accuracy. A general research precedent for the reject-option trade-off is [SelectiveNet (Geifman and El-Yaniv, 2019)](https://arxiv.org/abs/1901.09192); the table here is a separate synthetic regression evaluation, not an implementation of that model.
 
 
+### Subject-disjoint evaluation: whose performance is being averaged?
+
+For a model intended for a **new wearer**, use the participant as the group, not the window. Suppose a synthetic recording has four-sample windows and hop 2. Windows [0,1,2,3] and [2,3,4,5] share two raw samples. If one goes into training and the other into testing, the test is partly familiar even if the row IDs differ. Different sessions of the same person can also share person-specific patterns without overlapping sample indices. In general, equal-length windows of N samples, starts iH and jH, in the same continuous recording overlap by max(0, N−|i−j|H) samples.
+
+| Intended deployment | Evaluation split |
+| --- | --- |
+| New wearer | Hold out entire participants, including all their sessions |
+| New session of a known wearer | Hold out complete sessions; explicitly limit the claim to known wearers |
+| Future part of a stream | Chronological split; discard windows crossing the boundary and account for any preprocessing context |
+
+Assign groups before deriving windows and keep recording and participant identifiers. For each development fold, fit scaling, feature selection and model parameters only on its training groups; transform validation groups using those fitted parameters. Use validation results for choices such as filter parameters, hyperparameters and quality thresholds, then lock those choices before evaluating a separately reserved test group set. If estimating performance while tuning with grouped cross-validation, use a nested grouped evaluation or an untouched test set. Overlap is not the only dependence: avoid treating adjacent windows as independent people, and do not use future samples in a claimed causal on-device estimator. See the official [scikit-learn grouped cross-validation guide](https://scikit-learn.org/stable/modules/cross_validation.html#cross-validation-iterators-for-grouped-data) and [preprocessing leakage guidance](https://scikit-learn.org/stable/common_pitfalls.html#data-leakage).
+
+**Worked synthetic report.** All expected windows have valid independent references. Here P is the number of accepted fresh paired estimates and E is their accumulated absolute error; a rejected or absent output has no estimation error to add. Each participant is held out from model fitting and tuning. The numbers below are invented, not clinical data.
+
+| Held-out participant | Expected N | Paired P | Absolute error total E | Paired coverage | MAE on paired windows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 8 | 8 | 8 | 100% | 1 |
+| B | 4 | 2 | 18 | 50% | 9 |
+| C | 2 | 0 | 0 | 0% | Undefined |
+
+**Window-weighted (pooled) MAE** = ΣE / ΣP = 26/10 = 2.6. **Participant-weighted (macro) MAE** among the two participants with defined MAE = (1+9)/2 = 5. State explicitly that only 2 of 3 participants contribute to this conditional macro error; C is not a zero-error success. Overall pooled paired coverage = 10/14 ≈ 71.4%; equal-participant coverage = (1+0.5+0)/3 = 50%. Coverage includes C in both aggregations. With unavailable references, separately retain the R and A counts defined above; state the coverage denominator.
+
+The two averages answer different questions. A long, easy recording can dominate pooled error, while equal weighting gives each eligible participant the same influence. Neither replaces the per-person table, the number of people tested or uncertainty across independent participants. Report errors in the original measurement units; do not claim reliable population-wide performance based on a few wearers. [Mean absolute error](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.mean_absolute_error.html) is an ordinary per-sample loss; the participant aggregation described here is a separate reporting choice, not the library's default multioutput option.
+
+**Independent practice.** Draw the first three windows with N=4 and H=2, then label the train/test assignments alternating by row. Identify the shared raw sample indices. For the report above, imagine C provides one valid paired estimate with absolute error 20 instead of abstaining from both windows. Recalculate both MAEs and both coverage rates. Implement an evaluator that rejects empty train/test splits and overlapping participant IDs across splits, reports per-group counts, and checks pooled and macro metrics against independent row-wise calculations. Include unequal recording lengths, a group with no paired estimates, an all-abstaining run, multiple sessions from one participant and a preprocessing calculation with an extreme held-out value. Never fit the preprocessing on that held-out value.
+
+<details><summary>Answer and interpretation</summary>
+
+Windows start at 0, 2 and 4; the middle shares indices 2 and 3 with the first and indices 4 and 5 with the third. With the modified C row, P=1, E=20 and coverage=50%. Pooled MAE = 46/11 ≈ 4.18, macro MAE = (1+9+20)/3 = 10, pooled coverage = 11/14 ≈ 78.6% and macro coverage = (1+0.5+0.5)/3 ≈ 66.7%. More coverage with worse conditional error is possible; do not interpret either metric in isolation.
+
+</details>
+
 ## 10. Portfolio progression: a wearable project that grows safely
 
 Each phase is a separately testable capability. Do not describe a planned feature as already implemented.
