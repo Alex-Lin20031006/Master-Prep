@@ -385,6 +385,26 @@ flowchart TD
 
 Avoid unbounded loops, blocking calls, arbitrary mutex use and expensive formatted logging in an ISR. Use only APIs documented as suitable for that context and interrupt priority range. Sometimes callbacks execute in task context rather than an ISR; determine the actual execution context before choosing synchronization.
 
+### Worked E6a: one interrupt notification does not mean one sample
+
+An interrupt is a request for service, not automatically a record of every physical event. A simple **edge-triggered** source signals a transition; a **level-sensitive** source signals while a condition remains asserted. An event latch with just one pending bit can merge multiple events before service (**coalescing**). A level held asserted may lead to more service attempts until the source condition is resolved. Actual edge capture, status clearing, masking, and re-pending semantics depend on the peripheral and interrupt controller.
+
+On Cortex-M, [CMSIS-Core 6.3.0 NVIC documentation](https://arm-software.github.io/CMSIS_6/v6.3.0/Core/group__NVIC__gr.html) distinguishes pending, enabled and active states; clearing the controller's pending state does not itself remove data from a peripheral FIFO. Do not assume the interrupt-controller pending bit is a sample counter. At the software layer, [Zephyr 4.2.0 workqueue documentation, Work Item Lifecycle](https://docs.zephyrproject.org/4.2.0/kernel/services/threads/workqueue.html) explains that repeat submissions of an already queued work item are combined, and the handler may submit itself again to divide work into bounded stages.
+
+**Fictional sensor model:** a FIFO holds four records; it drops new records when full, counting each drop. A successful insertion sets a one-bit worker notification. During a scheduled service opportunity, the worker handles at most two records, in arrival order; if the FIFO remains nonempty, it keeps a notification pending for another service opportunity. Each batch of arrivals occurs before service in the same row. These are deliberately serialized model operations, not an ISR-safe implementation.
+
+| Step | New records | FIFO before service | Worker opportunity | Consumed | FIFO after | Pending | Cumulative drops |
+| --- | --- | --- | --- | --- | --- | ---: | ---: |
+| 1 | A, B, C | A, B, C | No | — | A, B, C | 1 | 0 |
+| 2 | D, E | A, B, C, D | Yes | A, B | C, D | 1 | 1 (E) |
+| 3 | None | C, D | Yes | C, D | Empty | 0 | 1 |
+
+Five generated records, four delivered records, one explicit drop and two worker runs. The notification means **work remains**, not four individual notifications. If the worker clears its notification after step 2 and never arranges another opportunity, C and D remain unread despite no new data arriving. Conversely, retrying only because a stale flag remains set can cause needless service attempts.
+
+**Engineering contract:** use the FIFO occupancy or another documented source-of-truth for records, and preserve the invariant generated = delivered + queued + dropped for this model. Keep service bounded (a batch limit); arrange continuation when records remain and account for every overflow. A real device may overwrite old records, have sticky status, supply only a watermark, or not expose an exact drop count; record what is actually observable. Clearing a flag and checking for new work are not atomic by default: a record arriving between the last check and sleeping can be missed. Establish a target-specific race-free notification/acknowledgment protocol, checking device register semantics, interrupt configuration, synchronization, execution context and submission return values. An unprotected Boolean or volatile alone is not that protocol.
+
+**Practice:** use capacity 3, arrivals per step 2, 2, 0, 0, service budgets 0, 1, 1, 1. Label the records A–D. Predict each queue state, notification and overflow before building a small independent host model. Check: A, B, C delivered in order, D dropped, queue empty, three worker runs. Try zero service budget, capacity 1, a burst above capacity, and a final service opportunity with no new arrivals. A mutant that clears the notification without arranging continuation must fail a backlog test. A mutant that counts worker calls instead of records must fail a two-record batch test. Then add one injected arrival at every boundary between observation and notification/acknowledgment; identify which transition requires synchronization. On a real board, compare generated or sequence-numbered test records with received records, documented overflow indication, ISR count and worker count, and measure worst-case service latency. The abstract trace does not prove a hardware interrupt implementation, real data rate or power consumption.
+
 ### Worked E6: burst buffer sizing
 
 Producer supplies one record each ms. Consumer stops for 30 ms. Roughly 30 records accumulate; phase and endpoint events can add one. If the consumer resumes at the same 1000 records/s, it cannot reduce backlog. At a recovery rate 1500/s, the approximate net drain rate is 500/s, so 30 queued records need about 60 ms. This simple constant-rate model does not account for short bursts, priority interference or further stalls.
