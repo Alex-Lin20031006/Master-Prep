@@ -212,6 +212,37 @@ RV32I provides thirty-two 32-bit integer registers x0–x31. Reading x0 returns 
 
 An application binary interface specifies how compiled modules cooperate: calling convention, preserved registers, alignment, object format and other target-specific agreements. RISC-V standard integer conventions use a0–a7 for arguments, a0/a1 for return values, ra=x1 and sp=x2. Caller-saved values may be destroyed by a call; callee-saved values must be restored by a function that modifies them. The standard ABI's stack alignment is typically 16 bytes (check ABI variants). Arm uses different conventions.
 
+#### 4.2 PC-relative branches: trace a loop backward
+
+When a loop repeats, the processor changes the **program counter (PC)** rather than moving the instructions in memory. In base RV32I, an untaken conditional branch continues at PC+4; a taken branch adds a signed byte displacement to the **branch instruction's own address**, not PC+4. A label is resolved to that displacement by the assembler/linker. This is separate from the comparison that decides whether to branch.
+
+For the B-type instruction format, the offset has 13 logical bits including an implicit zero at bit 0. The twelve stored bits occupy noncontiguous fields. Reconstruct the fields before sign-extending; do not interpret them as an ordinary contiguous I-type immediate.
+
+| Instruction word bits | Meaning |
+| --- | --- |
+| 31 | offset[12], sign |
+| 30:25 | offset[10:5] |
+| 24:20 / 19:15 | rs2 / rs1 |
+| 14:12 | comparison selector; BEQ=0, BNE=1 |
+| 11:8 | offset[4:1] |
+| 7 | offset[11] |
+| 6:0 | branch opcode 0x63 |
+| (implicit) | offset[0]=0 |
+
+**Trace:** At PC 0x1010, suppose the loop's earlier label is 0x1004 and the instruction compares x5 with x0 for equality. The byte displacement is 0x1004−0x1010=−12. Its 13-bit two's-complement representation is `1111111110100`. Place its bits into the table above: offset[12]=1, [10:5]=111111, [4:1]=1010, [11]=1. With rs1=5 and rs2=0, the resulting instruction word is 0xFE028AE3 (on a little-endian instruction-byte listing: E3 8A 02 FE). If x5=0, next PC=0x1004; if x5=1, next PC=0x1014. The register value does not change.
+
+| Relative displacement | Encodable? | Base RV32I, aligned starting PC and taken branch |
+| --- | --- | --- |
+| −4096 | Yes | Aligned target |
+| +4092 | Yes | Aligned target |
+| +4094 | Yes | Misaligned target exception |
+| +2 | Yes | Misaligned target exception |
+| +1 or +4096 | No | Cannot encode as a single B-type offset |
+
+The exact encodable signed range is −4096 to +4094 bytes in steps of two; base RV32I requires four-byte instruction alignment. For a conditional branch the misaligned-target exception occurs only if it is taken. Implementations supporting 16-bit instruction alignment have a different alignment constraint. These facts concern the actual instruction, not assembler relaxation or the validity of a target address in memory. See [RV32I v2.1 §§1.2–1.3, 1.5.2](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html) and the [RISC-V opcode definitions](https://github.com/riscv/riscv-opcodes/blob/master/extensions/rv_i).
+
+**Practice:** Start at 0x2008 and branch on inequality between x6 and x7 to 0x2000. Predict the displacement, encoding and next PC for equal and unequal values; then independently reverse the bit fields. Check: −8, 0xFE731CE3; equal → 0x200C, unequal → 0x2000. Test zero, both displacement endpoints, odd and out-of-range values, and a taken versus untaken misaligned target. A useful independent check is assembling/disassembling on a configured RV32I toolchain; the hex trace here is a mathematical example, not an execution trace measured on the Mac or an MCU.
+
 <a id="org-05"></a>
 
 ### 5. From a C array loop to instructions
