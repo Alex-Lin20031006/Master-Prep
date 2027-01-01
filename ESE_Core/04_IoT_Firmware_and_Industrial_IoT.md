@@ -270,6 +270,28 @@ For an ordinary ATT Handle Value Notification, an ATT_MTU=23 permits up to 20 by
 
 **Extended example:** A reading contains six 16-bit channels at 100 Hz, so raw payload is 12×100 = 1200 B/s. At most one such reading fits in a 20-byte notification payload before any additional metadata. With 244 bytes, twenty complete 12-byte readings occupy 240 bytes before metadata. Batching changes delay and loss behavior. If the link cannot deliver the required payload reliably, consider a different data representation, feature calculation, rate, or negotiated parameters. Do not assume a particular notification rate or physical link capacity without measuring it.
 
+#### Worked I2a: size a batch for capacity **and** latency
+
+A **batch** groups consecutive samples into one application value. The usable value length is not the advertised MTU: for one ordinary Handle Value Notification, the one-byte opcode and two-byte handle already use three bytes. The Bluetooth SIG [Core 7.0 ATT specification](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v7.0/out/en/host/attributeprotocol-att--specification.html), §§3.2.8–3.2.9 and 3.4.7.1, also limits attribute values to 512 bytes; on the fixed ATT bearer, exchanged receive MTUs use the smaller value. For this example, select the actual established MTU M, and cap value length at V = min(M − 3, 512, application/stack value limit). Other procedures have different overhead. Do not rely on a long value being automatically delivered in multiple ordinary notifications.
+
+Suppose a hypothetical 100 Hz wearable sends six 16-bit channels (S = 12 bytes per sample) with an 8-byte application header H (version, sample count, starting sequence, and a time anchor under a separately defined wire format). Samples arrive every T = 10 ms. The oldest sample may wait at most A = 50 ms **just for local batching**. Assume that acquisition is perfectly periodic and that a batch is released immediately when filled, before queueing or radio service.
+
+- Size limit: H + B × S ≤ V; therefore B_size = floor((V − H) / S).
+- Age limit: the first of B samples waits (B − 1) × T, not B × T. Thus B_age = floor(A / T) + 1.
+- If H > V or a complete sample cannot fit, no batch is feasible. Otherwise choose B = min(B_size, B_age) or a smaller positive batch. A shorter batch trades more headers for less waiting.
+
+| Effective ATT MTU | Value budget V (B) | Size-only samples | Chosen B | Value bytes used | Oldest wait | Full batches/s (long-run ideal) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 23 | 20 | 1 | 1 | 20 | 0 ms | 100 |
+| 64 | 61 | 4 | 4 | 56 | 30 ms | 25 |
+| 100 | 97 | 7 | 6 | 80 | 50 ms | 16.67 |
+| 247 | 244 | 19 | 6 | 80 | 50 ms | 16.67 |
+| 517 | 512 | 42 | 6 | 80 | 50 ms | 16.67 |
+
+The table assumes no lower application/stack limit. At MTU 247 the size-only choice of 19 waits 180 ms; even though it fits, it violates the local deadline. Increasing MTU beyond what the latency budget permits does not reduce this ideal batch rate. Neither the table's batch rate nor the local age is measured BLE throughput or end-to-end latency.
+
+**Independent practice.** Recalculate with MTU 64 and A = 25 ms: 4 samples fit by size, 3 by age, using 44 value bytes; the oldest waits 20 ms. Build a small integer function returning zero for infeasible inputs; test exact fits, one-byte-too-small limits, A = 0, A just below T, and a reduced stack limit. Independently enumerate feasible batch sizes and compare the largest; deliberately omit H or the +1 and find a failing test. Validate unsigned subtraction before computing capacity and reject nonpositive sample size/period. In a real implementation, flush partial batches at their oldest-sample deadline (also if acquisition stalls), define overflow/reconnect and loss policy, and measure queue delay, actual radio service and receiver arrival separately. Explain those distinct measurements and why a larger batch increases the number of samples affected if an application record is lost.
+
 ### Worked I3: a binary characteristic
 
 Define a signed 16-bit, little-endian temperature value in increments of 0.01 °C. A value of 25.34 °C is 2534 decimal = 0x09E6 = wire bytes E6 09. -5.00 °C is -500 = 0xFE0C in 16-bit two's-complement representation = bytes 0C FE.
