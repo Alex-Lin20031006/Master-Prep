@@ -493,6 +493,33 @@ For a wearable, minimize sensitive data collection and retention. In this reposi
 
 Given a received buffer of 12 bytes with an application field claiming 100 payload bytes, reject before accessing the purported payload. A valid accidental-error checksum does not make missing bytes present or prove trust. Check both actual length and maximum protocol length, integer arithmetic, schema version and legal values before allocation or processing. Use fuzz or exhaustive small-case tests restricted to your own parser and model.
 
+### Worked I5: authenticated replay rejection with a bounded window
+
+A replay is a copy of an earlier valid message. If a captured encrypted heart-rate record is sent again, it may still authenticate correctly: authentication establishes that the protected bytes match an authorized key, not that this delivery is new. A receiver needs a freshness/replay policy in addition to its cryptographic library. A sequence number or epoch used for security decisions must itself be authenticated (for example, by a protocol's associated authenticated data); an unauthenticated field is only a candidate for a preliminary check. See [RFC 5116 §1.2](https://www.rfc-editor.org/rfc/rfc5116.html#section-1.2).
+
+**Teaching model (not a production protocol).** Consider one authenticated sender and one established security context (epoch), positive nonwrapping sequence numbers, and a fixed four-entry receive window. The receiver stores the highest authenticated accepted sequence H and a W-bit bitmap; bit 0 represents H, bit 1 represents H−1, etc. The bitmap records which numbers within the window have already been accepted, including gaps. In this example, reject an incorrect context, invalid sequence or failed authentication without changing either state variable. Real standardized protocols manage keys, nonces, identity and state recovery themselves; do not implement encryption or a wire protocol from this model.
+
+- The first authenticated packet initializes H and the bitmap to one. For a verified new high sequence s > H, advance by d = s−H; clear the bitmap if d ≥ W, otherwise shift left by d and retain only W bits. Set bit 0 and H = s.
+- For a verified sequence s ≤ H, calculate d = H−s. If d ≥ W, discard as too old. Otherwise, if bit d is already set, discard as a duplicate; if not, accept the late packet and set that bit. Never shift by an out-of-range count in C. Use an unsigned type that can represent the entire window; define maximum value and avoid wrap within the modeled context.
+- A pre-authentication rejection can sometimes save work, but never advance a committed receive window before successful authentication. With concurrent workers, recheck and commit replay state atomically; otherwise two workers may independently accept the same event. This is separate from durably committing application side effects.
+
+| Incoming sequence (W=4) | Verified context and authentication? | Decision | H | Bitmap (H is rightmost bit) |
+| --- | --- | --- | ---: | --- |
+| 100 | Yes | First | 100 | 0001 |
+| 102 | Yes | Advance by 2 (101 not yet seen) | 102 | 0101 |
+| 101 | Yes | Accept late arrival | 102 | 0111 |
+| 100 | Yes | Duplicate | 102 | 0111 |
+| 106 | Yes | Advance by 4, discard old window | 106 | 0001 |
+| 102 | Yes | Too old: difference = 4 | 106 | 0001 |
+| 1000 | No (bad authentication) | Reject without advancing | 106 | 0001 |
+| 105 | Yes | Accept late arrival | 106 | 0011 |
+| 107 | No (wrong context) | Reject without advancing | 106 | 0011 |
+| 107 | Yes | Accept new high | 107 | 0111 |
+
+The four-bit window is deliberately tiny for a hand trace; it is not a protocol recommendation. Larger windows allow more legitimate reordering at the cost of state and complexity. After a reset, a device must not simply forget replay history and reuse old keys/nonces as if the previous context did not exist; use an established protocol's safe state-restoration or authenticated fresh-context procedure. Replay filtering is also not a substitute for a real timestamp/age requirement, application authorization, or durable idempotency. For standards-based examples see [RFC 4303 §3.4.3](https://www.rfc-editor.org/rfc/rfc4303.html#section-3.4.3) (ESP window after integrity verification) and [RFC 8613 §§7.2–7.5](https://www.rfc-editor.org/rfc/rfc8613.html#section-7) (OSCORE replay state, atomicity, freshness and reset). Neither standard is implemented in this exercise.
+
+**Practice without hardware.** Implement only this state model using an externally supplied test Boolean for verified authentication and a synthetic context ID, never a homemade authenticator. Compare decisions and complete window state after each event against an independent set of previously accepted sequence numbers, discarding numbers outside the current window. Try window sizes 1, 2, 4 and 8; cover invalid/zero inputs, duplicates, out-of-order arrivals, jumps equal to or greater than W and an invalid high sequence followed by a valid late record. Deliberately move the state update before authentication and show why the valid late packet is then wrongly rejected. Explain why accepting a packet once per context does not, by itself, make stored health readings confidential or the product secure. This is a model-only test; it establishes no actual encryption, BLE security, persistent replay protection, or product compliance.
+
 ## 8. Secure software update and lifecycle
 
 An over-the-air (OTA) update changes device software through a remote communication channel. Secure delivery is not enough; verify the update authorization, authenticity, integrity, compatibility and version at the device before booting it.
