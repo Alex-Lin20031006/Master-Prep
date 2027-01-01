@@ -420,6 +420,31 @@ A directed acyclic graph (DAG) can model course prerequisites or firmware startu
 
 **Dependency exercise.** Clock initialization precedes sensor initialization; storage is independent; logging requires both sensor and storage. One legal order is clock, sensor, storage, logging. Clock, storage, sensor, logging is also legal. Adding a dependency of clock on logging creates a cycle, so no valid order exists.
 
+### Worked D8a: dependency planning with in-degrees (Kahn's algorithm)
+
+Imagine a wearable firmware with five initialization tasks. An arrow u → v means **u is a prerequisite for v**, not that u depends on v. In this example A=clock, B=sensor, C=storage, D=logger, E=export. The four edges are A→B, B→D, C→D, D→E. The input includes all five tasks, even those with no incoming or outgoing edges.
+
+The **in-degree** of a vertex is the number of incoming edges. Store an array of remaining prerequisite counts, an adjacency list of successors, and a FIFO queue of tasks whose counts are zero. Initially enqueue every zero-count vertex in declared order. Pop one vertex, append it to the planned order, subtract one from each of its successors' counts, and enqueue each successor only when its count reaches zero. This is a static planning algorithm: removing a vertex here does not initialize any hardware.
+
+| Task just planned | Remaining A, B, C, D, E counts (dash = planned) | Ready queue, front first |
+| --- | --- | --- |
+| None | 0, 1, 0, 2, 1 | A, C |
+| A | –, 0, 0, 2, 1 | C, B |
+| C | –, 0, –, 1, 1 | B |
+| B | –, –, –, 0, 1 | D |
+| D | –, –, –, –, 0 | E |
+| E | –, –, –, –, – | Empty |
+
+The resulting order A,C,B,D,E is legal; A,B,C,D,E would also work. D must wait for **both** B and C. The invariant is that an unplanned task's count equals its incoming edges from tasks still unplanned. Each vertex enters the queue at most once, and each edge is counted initially and visited once when its source is planned. For an adjacency-list representation and constant-time queue operations, construction plus planning is O(V+E) time and O(V+E) total storage; the counts, queue and result each need at most V entries. Deterministic FIFO ordering requires a stable input order, but is not a requirement for correctness.
+
+**Cycle diagnosis.** Add the edge D→B (sensor now incorrectly requires logger). Start with A,C ready. A reduces B's count from 2 to 1; C reduces D's count from 2 to 1. The queue is empty and only two of five vertices were planned. The remaining {B,D,E} are **blocked**, not all cyclic: B and D form the cycle, while E depends on D. In a nonempty residual graph, every remaining vertex has at least one predecessor in that graph; following predecessors repeatedly must eventually revisit a vertex, proving there is a cycle. A remaining vertex may be downstream of a cycle without belonging to one. A complete plan is valid only if its length is V; an empty graph is valid with an empty order.
+
+**Implementation practice:** Write a host function that returns a complete order or an explicit cycle error with the blocked vertex IDs. Treat the vertex list as authoritative; reject undeclared endpoints and duplicate edges for this exercise rather than silently counting them twice. A self-edge is a cycle. Test an empty graph, isolated vertex, fork/join, disconnected subgraphs, self-edge, cycle with a downstream vertex, and malformed input. For small graphs, generate every permutation independently and check whether any satisfies all edges; check that every planned task has all prerequisites earlier in the returned prefix. Check the residual cycle membership separately with reachability instead of assuming every blocked task is cyclic.
+
+For a Python reference, [Python 3.12 graphlib.TopologicalSorter](https://docs.python.org/3.12/library/graphlib.html) accepts a mapping from a task to its **predecessors**, the opposite orientation of the successor adjacency list above. It allows repeated dependencies and implicitly creates unknown predecessor nodes, so validate the declared graph first if using the stricter exercise contract. Different valid orders are expected, and CycleError can report one cycle rather than all blocked nodes. See also [MIT 6.006 Recitation 18](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/b62a16b426660ba2c37d1fcbfeb69a37_MIT6_006F11_rec18.pdf), Fall 2007 Quiz 2 Problem 3, for the zero-in-degree approach.
+
+**Firmware transfer:** Validate an entire required startup dependency plan before execution. Then track actual initialization separately (e.g. not started, running, succeeded, failed) and release a dependent only after its required predecessors have succeeded, not merely started or been popped from a planning queue. A sensor may fail to initialize despite a perfectly acyclic graph. Define a timeout, fault report and permitted degraded behavior according to requirements; never advertise logging or data export as ready when a required initialization failed. A host graph test does not validate physical startup, concurrency or timing.
+
 Dijkstra's algorithm uses a priority queue and assumes nonnegative edge weights. It is useful as an algorithm exercise on a network cost graph. With negative weights, choose another suitable algorithm and determine whether reachable negative cycles make minimum distances unbounded.
 
 ## 9. Choosing a structure under embedded constraints
