@@ -664,6 +664,34 @@ For a positive requested byte count, read returning zero for a normal stream rep
 
 **Worked S9:** Fixed 12-byte frame arrives as 5,4,3 bytes. Accumulate exactly 12 before interpreting fields. EOF after nine bytes is truncated record, not a valid frame. If the message has a length field, validate length and arithmetic before allocation or reading payload. See the [networking workbook](04_IoT_Firmware_and_Industrial_IoT.md) for a length-prefixed stream decoder.
 
+### File-descriptor ownership: shared offsets versus separate opens
+
+Imagine a Linux sensor gateway reading a saved, immutable six-byte log containing `abcdef`. A **file descriptor (FD)** is the process-local handle; an **open file description (OFD)** is the kernel's open-instance state, including the current byte offset and file status flags. The stored file is a separate object. Two handles can refer to the same open instance; two separate opens of the same file normally create separate instances.
+
+- `open()` creates a new OFD; `dup()` creates another FD pointing to the existing OFD. For ordinary seekable regular files, successful sequential reads advance the shared offset by the actual number of bytes returned.
+- `pread()` reads at a specified byte offset without advancing the OFD's current offset. It can return short or fail and requires a seekable object; it is not a solution for pipes or sockets.
+- `close()` releases the caller's descriptor, not every other descriptor referring to the same open instance. The numeric handle may be allocated again, so it is not a permanent identity. Coordinate shutdown and ownership rather than closing a handle while another worker may use it.
+
+**Worked trace (single process, no concurrent modifications, illustrative FD numbers).** A and B share one OFD; C is an independent open of the same file.
+
+| Operation | Returned bytes / outcome | A offset | B offset | C offset |
+| --- | --- | ---: | ---: | ---: |
+| A=open(file), B=dup(A), C=open(file) | three handles, two OFDs | 0 | 0 | 0 |
+| read(A, 2) | ab | 2 | 2 | 0 |
+| read(B, 1) | c | 3 | 3 | 0 |
+| pread(B, 2, offset=0) | ab | 3 | 3 | 0 |
+| read(C, 2) | ab | 3 | 3 | 2 |
+| close(A) | A invalid, B still usable | — | 3 | 2 |
+| read(B, 2) | de | — | 5 | 2 |
+
+The example uses conceptual read calls; real C calls also supply a buffer and check each return value. If a new `open()` reuses A's old integer, that number now refers to a new OFD at offset zero. Keeping a stale copy of the integer can therefore cause a worker to read from the wrong resource.
+
+**Flags and leakage.** `O_NONBLOCK` is an OFD status flag, so changes to it can affect duplicates (it does not make ordinary regular-file I/O reliably nonblocking). `FD_CLOEXEC` is a per-descriptor flag; plain `dup()` does not copy the close-on-exec setting. On Linux, prefer requesting `O_CLOEXEC` at creation (or an atomic close-on-exec duplication operation) when a handle should not be inherited by a subsequently executed program. Setting it later can race with process creation in a multithreaded program. Close-on-exec does not close the handle merely because of a fork, and it does not replace ordinary descriptor cleanup or access controls.
+
+**Independent practice.** In a disposable local directory or VM with synthetic bytes only, predict and test the trace, then repeat with two separate opens instead of a duplicate. After reading two bytes from A, a separate B starts at zero and returns ab on a two-byte read, whereas a duplicate starts at two and returns cd. Include EOF, invalid-handle errors when the integer has not been reused, and a deliberate wrong-offset comparison. For an indexed log reader, explain why positional I/O may fit better than shared sequential offsets. Do not treat FD reuse or a concurrent close as a safe synchronization protocol.
+
+Primary Linux interface references: [open(2)](https://man7.org/linux/man-pages/man2/open.2.html), [dup(2)](https://man7.org/linux/man-pages/man2/dup.2.html), [pread(2)](https://man7.org/linux/man-pages/man2/pread.2.html), [close(2)](https://man7.org/linux/man-pages/man2/close.2.html). Check the actual target's semantics for special devices, errors, and descriptor lifetimes. The trace models ordinary sequential file reads; it does not measure OS or hardware timing.
+
 ### Executable short-read model using a pipe
 
 This POSIX C example creates a local pipe, sends a 12-byte record in pieces, closes the writer, then reads with maximum request size five. The helper does not busy-wait for nonblocking I/O.
