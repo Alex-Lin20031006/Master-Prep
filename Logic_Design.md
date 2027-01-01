@@ -875,6 +875,32 @@ Expected: PASS: K-map, BCD, FSM equations, 8191 input sequences. This is every b
 
 **F3 — Signed fixed-point multiplication.** Signed 16-bit stored integer divided by 256 (eight fractional bits). 1.5→384, −0.25→−64. Product integer −24576 with sixteen fractional bits represents −0.375. To restore eight fractional bits, scale by 256 with an explicit rounding and saturation policy, here exactly −96. Right shift of a negative signed quantity can implement a different rounding rule from truncation toward zero. Test near zero and saturation limits.
 
+#### F3a — Match signed fixed-point rounding and saturation in software and RTL
+
+A fixed-point value is a stored integer with an agreed scale; the hardware does not infer the intended physical unit. In this example, signed eight-bit two's-complement storage with four fractional bits means that an integer A denotes A/16, covering −8 through 7.9375. Imagine multiplying a synthetic accelerometer value by a signed calibration coefficient. Both inputs use this same format, and the output must return to it. The exact product is P/256 where P=A×B. The desired output integer before rounding is therefore P/16, not P. Keep the complete signed product: the largest positive product 16384 (−128×−128) already needs a signed 16-bit representation.
+
+Define **round to nearest, ties to even**: choose the nearest integer, selecting the even integer when the exact result is halfway between two integers. Then **saturate**, meaning clamp the rounded integer to [−128,127] before narrowing it to eight bits. Define the optional saturation flag as true if this clamp actually changed the rounded integer. This is a specific teaching contract; truncation toward zero, floor, rounding ties away from zero, wrapping, and symmetric saturation are different choices.
+
+An integer-only way to compute the rounding for this bounded product is to let M=|P|, D=16, q=floor(M/D), and r=M−qD. Increase q by one when 2r>D, or when 2r=D and q is odd. Restore the original sign, then clamp. Choose sufficiently wide types for the magnitude, the rounding increment, and the comparison; taking an absolute value of the minimum value of a signed type in that same type is not generally safe. Here the product bound is known and a wider intermediate is easy to use. In C17 integer division discards the fractional part toward zero, whereas a right shift of a negative signed operand is implementation-defined; neither is automatically this rounding rule. In RTL explicitly specify signed operands, product width and sign extension.
+
+| Input integers A, B | P | P/16 (exact output integer before rounding) | Rounded | Stored output | Saturated? |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 3, 8 | 24 | 1.5 | 2 | 2 | no |
+| 5, 8 | 40 | 2.5 | 2 | 2 | no |
+| −3, 8 | −24 | −1.5 | −2 | −2 | no |
+| −5, 8 | −40 | −2.5 | −2 | −2 | no |
+| −1, 8 | −8 | −0.5 | 0 | 0 | no |
+| 127, 17 | 2159 | 134.9375 | 135 | 127 | yes |
+| −128, 17 | −2176 | −136 | −136 | −128 | yes |
+| 127, 16 | 2032 | 127 | 127 | 127 | no |
+| −128, −128 | 16384 | 1024 | 1024 | 127 | yes |
+
+In the first row, the real values are 0.1875 and 0.5; their exact product is 0.09375, and stored 2 represents 0.125. The quantization error is +0.03125 in real-value units. Without clipping, nearest rounding bounds the absolute quantization error to half an output step, here 1/32. Clipping can produce much larger errors; count saturation events separately instead of describing all errors as rounding noise. Ties-to-even avoids always pushing exact midpoints in one direction, but it does not guarantee zero average error for every input distribution.
+
+**Independent lab:** make a slow reference that searches the representable output integers by distance from P/16, using even parity on ties. Separately implement the signed magnitude and remainder rule above, and compare all 65,536 ordered input pairs at F=4, including the negative minimum, both saturation directions, signs near zero and half-step ties. Check the saturation flag against a separate wide rounding calculation. Deliberately remove the tie-parity check or narrow before clamping: your tests should detect both. When you later implement RTL, use the same vectors in a self-checking simulation and align expected data/flags with the accepted transaction's output cycle, including stalls if supported. Software agreement is not evidence of synthesized timing, resource usage or actual sensor calibration.
+
+Vendor example: [AMD Vitis HLS UG1399 (2024.2), quantization modes](https://docs.amd.com/r/2024.2-English/ug1399-vitis-hls/Quantization-Modes) names convergent rounding AP_RND_CONV; [overflow modes](https://docs.amd.com/r/2024.2-English/ug1399-vitis-hls/Overflow-Modes) distinguish saturation from wrapping. Check the exact tool version, assignment boundaries, widths and modes if using vendor fixed-point types. For C rules see [WG14 N1570 §§6.5.5 and 6.5.7](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) (C11 draft, these arithmetic rules also apply in C17). The arithmetic above is independent of a vendor type or library.
+
 **F4 — Pipeline tradeoff.** One nine-ns combinational path, clock-to-Q 0.4 ns, setup 0.6 ns: T≥10 ns, ideal 100 MHz. Split into three equal three-ns combinational paths with registers: T≥4 ns, ideal 250 MHz. In this simplified model three cycles from input capture to output capture take 12 ns. Throughput may improve while single-record latency increases. Preserve valid, metadata and frame boundaries alongside data.
 
 ```mermaid
