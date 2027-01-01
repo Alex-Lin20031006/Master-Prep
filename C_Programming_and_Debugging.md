@@ -351,6 +351,30 @@ Compile the standalone example with `cc -std=c17 -Wall -Wextra -Wpedantic -Wconv
 
 Technical basis: [WG14 N1570 C committee draft](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf), sections 7.21.7.2 (fgets) and 7.22.1.4 (strtol). The original example uses these portable C interfaces and was compiled in C17 mode; the cited document is a C11 committee draft, not a newly published C17 standard.
 
+### Worked example C2c — a received byte record is not necessarily a C string
+
+A **byte span** carries an address and an explicit length. A C string uses its first NUL byte (zero) as its end marker. These are different contracts. For example, the four received octets 37 38 00 58 (hexadecimal) represent ASCII '7', '8', NUL, and 'X'. A C-string view beginning at the first octet sees only "78"; it cannot establish that the entire four-octet record is valid. An input NUL is also different from an extra terminator that the receiver appends outside the counted payload. See [WG14 N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) §§7.1.1, 7.21.7.1–2, 7.22.1.4 and 7.24.6.3 for string length, character and line input, numeric conversion and strlen.
+
+**A separate synthetic wearable protocol.** This example uses octets (8-bit bytes) with an ASCII wire encoding. A frame consists of a payload of one to three ASCII decimal digits followed by LF (0x0A). The payload denotes an integer from 1 through 250; leading zeros within the three-digit limit are allowed. No signs, spaces, CR, NUL or other bytes are accepted. LF terminates the frame and is not part of the payload passed to the parser. This deliberately stricter grammar is different from the previous ADC text example; the range is a software exercise, not a physiological threshold.
+
+| Received bytes (hex; LF included) | Whole-frame meaning | Output, starting from 42 |
+| --- | --- | ---: |
+| 37 38 0A | "78", valid | 78 |
+| 30 37 38 0A | "078", valid | 78 |
+| 37 38 00 0A | NUL is a third payload byte, invalid | 42 |
+| 37 00 38 0A | NUL inside the payload, invalid | 42 |
+| 32 35 30 0A | "250", valid | 250 |
+| 32 35 31 0A | "251", out of range | 42 |
+| 30 0A | "0", out of range | 42 |
+| 30 30 37 38 0A | Four payload bytes, overlong | 42 |
+| 37 38 (then EOF) | Unterminated record, invalid | 42 |
+
+**Framing first:** In a finite byte-stream exercise, keep a fixed array of three payload octets and a count from zero to three. On LF, either submit precisely the stored count to the parser or reject an overflowed frame, then reset for the next record. On a non-LF byte when the array is full, enter a discard state until LF; stop increasing the count and never submit the three-byte prefix as a successful record. NUL is an ordinary received octet here, not a frame delimiter. Clean EOF with pending payload or discard state rejects that incomplete frame; clean EOF between frames needs no new result. A read error is separate from clean EOF. On a byte-preserving C binary stream, fgetc returns an unsigned-character value converted to int, or EOF; keep that int result until EOF/error has been handled (do not narrow it first). A live serial transport also needs an explicit timeout/recovery policy for a peer that never sends LF; merely discarding unbounded bytes is not a time bound.
+
+**Parsing second:** Accept a readable span and writable output pointer from the framer; reject null pointers and lengths outside 1–3 before reading or writing. For each octet require the numeric code 0x30–0x39 (ASCII, independent of the implementation's execution character encoding). Let digit = octet−0x30 and accumulator initially zero. If accumulator > floor((250−digit)/10), reject before multiplying; otherwise append the digit with accumulator×10+digit. Here integer division of the nonnegative numerator implements the floor. After examining all bytes, reject zero; publish the accumulator to the output only on success. The checks maintain an invariant of 0≤accumulator≤250, so this bounded arithmetic does not need large integers. A pointer and length do not magically prove memory is accessible; the caller must provide at least that many actual readable bytes. Never derive the received byte count with strlen or rely on strtol to inspect bytes beyond the first NUL.
+
+**Independent practice.** Predict the result for an input stream containing the frames 78, 251, an overlong payload 1234, 090, then an unterminated 81 (each of the first four ends in LF). Starting at 42, expect success 78, failure retaining 78, failure retaining 78, success 90, and failure retaining 90. Implement the byte-span parser and a separate bounded framer in C. Use byte arrays and explicit lengths to exercise NUL, 0xFF, LF, max capacity, empty frame, EOF and valid next-frame recovery. Check exact success/failure status and unchanged prior value, instead of merely printing results. Compare every short test stream with a separate reference that splits the entire synthetic byte sequence at LF and validates each full payload. Test both normal and sanitizer builds, log fixed error reasons/counters rather than untrusted input contents, and do not confuse a storage bound with time or protocol authentication. This is an implementation exercise, not a claim that the current interactive demo handles arbitrary serial traffic.
+
 ### Guided practice
 
 1. Predict valid_count(-1,5), valid_count(0,5), valid_count(5,5), valid_count(6,5).
