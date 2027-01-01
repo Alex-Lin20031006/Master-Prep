@@ -359,6 +359,31 @@ Code 1489's midpoint is above 1200 mV while part of its bin is below 1200 mV. A 
 
 The goal is to explain **quantization bin**, **code transition**, **reconstruction**, **threshold comparison**, and **ambiguous decision**, and demonstrate boundary tests before using ADC values in a firmware decision.
 
+#### 7.5 Ratiometric sensing: when the supply voltage is not the measurement
+
+A resistive sensor may be read as part of a voltage divider. Suppose a known resistor Rtop connects the excitation voltage Vexc to the measurement node, and the unknown sensor resistance Rs connects that node to ground. Under the ideal unloaded DC model of §2, Vnode=Vexc·Rs/(Rtop+Rs). An ADC measures a ratio to its reference voltage Vref. A **ratiometric measurement** deliberately uses the same excitation as the ADC reference, so that common changes in the two voltages cancel in that ratio:
+
+- General ratio: x=Vnode/Vref=(Vexc/Vref)·Rs/(Rtop+Rs).
+- For Vexc=Vref>0: x=Rs/(Rtop+Rs). Solving for resistance gives Rs=Rtop·x/(1−x), for 0≤x<1.
+
+This is why a battery-dependent voltage can still encode a stable resistance ratio. It does not mean the ADC or sensor is independent of every possible power-supply effect. See [Analog Devices, A Simple Thermistor Interface to an ADC](https://www.analog.com/en/resources/design-notes/a-simple-thermistor-interface-to-an-adc.html) and [TI SBAA338A](https://www.ti.com/lit/an/sbaa338a/sbaa338a.pdf) for physical implementation considerations.
+
+**Board-free trace:** Rtop=10 kΩ, Rs=10 kΩ; use the ideal 12-bit floor quantizer from §7, so M=4096 and code=floor(M·x) for an in-range input. These are hypothetical quantities, not a selected actual sensor or converter.
+
+| Excitation (V) | Reference (V) | Node (V) | Code | Estimated Rs (kΩ), assuming common excitation |
+| ---: | ---: | ---: | ---: | ---: |
+| 3.3 | 3.3 | 1.65 | 2048 | 10.005 |
+| 3.0 | 3.0 | 1.50 | 2048 | 10.005 |
+| 3.0 | 3.3 | 1.50 | 1861 | 8.331 (wrong model) |
+
+The estimates above reconstruct x=(code+0.5)/M, then apply the resistance formula. The third row demonstrates an error caused by violating the shared-reference assumption: the sensor did not change resistance. If the excitation/reference ratio is independently known, it can be included in the model instead.
+
+**Quantization is still present.** For a valid unsaturated sample with code c, x lies in [c/M,(c+1)/M). Since Rs increases monotonically with x, the corresponding resistance interval is [Rtop·c/(M−c), Rtop·(c+1)/(M−c−1)) when c<M−1. For code 2048, this is [10,000,10,009.77) Ω; the midpoint *in ratio space* estimates 10,004.88 Ω. For the maximum code, the ideal upper bound is unbounded; do not divide by zero or treat an endpoint code as proof of a specific resistance or disconnection. In a real design, range validity and fault diagnosis require independent evidence.
+
+**What remains in the error budget?** Rtop tolerance and drift, sensor self-heating (its dissipated power changes with excitation), leakage/loading, sampling and reference settling, quantization, noise and ADC errors still matter. Common excitation cancels in the ideal ratio only when the relevant input and reference track together; unequal filtering and dynamic changes can prevent cancellation. A thermistor also requires its actual resistance-to-temperature calibration model, not an arbitrary linear conversion. Check device-specific operating limits before connecting hardware.
+
+**Independent practice:** With the same Rtop and shared reference, predict the codes for 5 kΩ and 20 kΩ (1365 and 2730). Change both supply and reference from 3.3 to 2.5 V; predict the same codes in the ideal model. Independently enumerate small integer resistances and resolution levels, test that reconstruction intervals contain the original resistance, and handle max code, out-of-range code, invalid status and zero reference explicitly. Finally, deliberately assume a constant reference while changing only excitation; explain why that software can incorrectly report changes in sensor resistance. For a real board, validate the transfer convention, error budget and fault behavior before interpreting physical data.
+
 ### 8. Sampling, aliasing and timestamps
 
 Taking fs samples/s at uniform interval Ts=1/fs. 50 Hz means one sample every 20 ms; 200 Hz means 5 ms. An ideal band-limited signal can be reconstructed under appropriate sampling theorem assumptions when fs exceeds twice its highest relevant frequency. In practical design, unwanted high-frequency components and a real anti-alias filter transition band mean extra margin.
