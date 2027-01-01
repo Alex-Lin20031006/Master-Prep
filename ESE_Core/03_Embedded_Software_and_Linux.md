@@ -799,6 +799,39 @@ Pending counts are 1, then 3, then TRUNCATED at EOF; emit no record. The remaini
 
 </details>
 
+### Replace a configuration file: visibility is not durability
+
+A Linux gateway stores a small synthetic sensor configuration (for example, a sampling interval and schema version). It must not silently report "saved" if the replacement is incomplete. **Atomic visibility** concerns what readers see while the system is running; **durability** concerns what survives a crash or power loss. They are different requirements.
+
+For one writer, an existing durable file, a private trusted local directory, and a filesystem/storage combination supporting the required synchronization, use a separate temporary file in the **same directory**. Make its name unique (for example, safely created with `mkstemp()`); check permissions and required metadata before publication. Encode and validate the complete new configuration before saving. This example concerns a single file, not a multi-file transaction, sensitive health data handling, or a database.
+
+| Stage | Purpose | What to do if the operation fails |
+| --- | --- | --- |
+| Create temporary file | Avoid modifying the current configuration in place | Report failure, preserve existing configuration |
+| Write all bytes to temporary file | Handle actual positive write counts, not merely requested lengths | Stop on unrecoverable I/O error or lack of progress; do not publish a partial file |
+| Synchronize temp file with `fsync(fd)` | Request persistence of data and necessary file metadata | Do not publish on error |
+| Close and check temp file | Catch deferred I/O errors before publication | Report failure; do not blindly retry Linux `close()` on the same integer |
+| Rename temporary file over target | Publish the new file at the target pathname | Report error, reconcile uncertain state if applicable; do not assume success |
+| Synchronize directory FD with `fsync(dir_fd)` | Request persistence of the changed directory entry | New file may be visible, but persistence is unconfirmed; report that distinction |
+
+Only acknowledge a successful save after the required stages succeed. `write()` may accept fewer bytes than requested; continue from the actual offset, with a documented bounded policy for recoverable interruptions and zero progress. Using `FILE *` instead introduces a user-space buffer: check `fflush()` before synchronizing the underlying descriptor. A successful `close()` does not substitute for synchronization. See the Linux man-pages project's [write(2)](https://man7.org/linux/man-pages/man2/write.2.html), [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html), and [close(2)](https://man7.org/linux/man-pages/man2/close.2.html).
+
+On a suitable local filesystem, successful [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) replacement switches the destination name atomically for live lookups; a reader that already opened the old file can still have an FD for that old object. Rename does not itself promise crash persistence. After successful rename but failed directory synchronization, do not promise the old file remains in place or claim that rolling back is harmless. Report the uncertain persistence outcome, preserve diagnostics, and re-open and validate on recovery. Use a controlled cleanup policy for abandoned temporary files.
+
+**Trace exercise (a deliberately simplified crash model).** Start with durable old bytes O; new bytes N consist of six bytes. Write calls return 2, 1, 3, so the offsets are 2, 3, 6. Assume the model preserves a durable old namespace until rename, permits old or new namespace recovery after rename but before directory sync, and makes successful file/directory sync effective. These are model assumptions, not portable guarantees for every filesystem or device.
+
+| Crash boundary | Target visible just before crash | Model's recovered target | Acknowledged? |
+| --- | --- | --- | --- |
+| After two bytes written to temp | O | O | No |
+| After temp complete and synced, before rename | O | O | No |
+| After rename, before directory sync | N | O or N, both complete | No |
+| After directory sync, before success response | N | N | No |
+| After success response | N | N | Yes |
+
+A caller may receive no response even when the new value has become durable. To retry safely, design a suitable idempotent configuration operation (repeating the intended setting has the same logical effect), rather than blindly toggling a value. At restart validate length, version, fields and any integrity checks before applying the configuration. A checksum can detect some corruption; it is not authentication.
+
+**Independent practice:** use a disposable folder and mock call outcomes before a Linux-only lab. For six bytes, write returns 2, 1, then error: the published file must not be intentionally replaced. For complete writes followed by file-sync error, no rename; for completed rename with directory-sync error, report visible-but-unconfirmed rather than old or saved. Test permission/disk-space failures and a short-write mutant. Predict the crash table again with an early-success mutant that acknowledges on rename; an old recovered version would violate its promise. A process-kill test can check user-space interruption and restart logic, but it cannot demonstrate storage behavior under actual power loss (the kernel/page cache can survive). For real durability evidence identify kernel/filesystem, mount options, storage cache/power-loss protection and sync behavior, then test an isolated target with an appropriate crash or power-fault harness. [Linux 6.8 ext4 documentation](https://docs.kernel.org/6.8/admin-guide/ext4.html) describes filesystem-specific mitigation for some unsynced replacements; do not depend on such heuristics across filesystems. On macOS or network filesystems, recheck the platform's actual APIs and failure semantics.
+
 ### Linux vs macOS
 
 macOS supports many portable C and POSIX APIs, so basic process, file, socket, mutex and pipe exercises can begin there. However, epoll, Linux-specific /proc, Linux device trees, kernel modules and Linux driver interfaces are not macOS facilities. Use a suitable disposable Linux VM or documented remote environment for these exercises. Do not run Linux kernel commands blindly on your native Mac. Raising a normal Linux/macOS thread priority does not by itself prove hard real-time timing.
