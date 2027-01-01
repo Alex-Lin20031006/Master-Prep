@@ -310,6 +310,33 @@ flowchart LR
     CLK -.-> CONV
 ```
 
+#### 7.2a Channel switching: the previous channel can bias the next sample
+
+A multiplexer (MUX) connects different analog sources to one converter. Suppose the simplified sampling capacitor holds voltage h from its previous acquisition, and the next source has a constant voltage v. For one acquisition interval t with effective time constant τ=RC, its final voltage is
+
+**h_next = v + (h − v)e^(−t/τ).**
+
+Define α = e^(−t/τ), the fraction of the initial error remaining; then h_next = αh + (1−α)v. A larger source resistance, other things equal, makes τ larger, and at fixed t leaves more residual error. This is a **settling error**, not an ADC quantization error. This example assumes a single capacitor that retains the last acquired voltage between acquisitions, a linear effective RC path and no other reset, precharge, charge-injection or loading effects. Actual ADCs need not follow this state model. See [Analog Devices' multiplexed acquisition article](https://www.analog.com/en/resources/analog-dialogue/articles/demystifying-data-acquisition-systems.html) and [ST AN2834](https://www.st.com/resource/en/application_note/an2834-how-to-optimize-the-adc-accuracy-in-the-stm32-mcus-stmicroelectronics.pdf) for real channel switching and input-impedance considerations.
+
+**Worked model:** two steady channels A=0.2 V and B=1.4 V; hypothetical 4-bit converter with 1.6 V span (ideal LSB 0.1 V). Take α=1/4 on both channels, h initially settled to A. Use an acquisition error budget of half an LSB (0.05 V) for illustration; the actual design may allocate less than this to settling alone.
+
+| Acquisition | Selected voltage (V) | Held voltage at end (V) | Absolute residual (V) | Meets settling budget? |
+| --- | ---: | ---: | ---: | --- |
+| B1 | 1.4 | 1.100000 | 0.300000 | No |
+| B2 | 1.4 | 1.325000 | 0.075000 | No |
+| B3 | 1.4 | 1.381250 | 0.018750 | Yes |
+| A1 | 0.2 | 0.495313 | 0.295313 | No |
+| A2 | 0.2 | 0.273828 | 0.073828 | No |
+| A3 | 0.2 | 0.218457 | 0.018457 | Yes |
+
+Notice that the bias reverses direction: the first B measurement is too low and the first A measurement is too high. Even if the inputs themselves are perfectly steady, their conversion results can depend on scan order. Averaging the switching transient as if it were random noise does not solve the problem.
+
+For a constant target and identical acquisition intervals in this fictional model, after m intervals the residual magnitude is |h_initial−v|α^m. Discarding conversions can help only if the hardware's documented behavior supports comparable cumulative settling; one discarded result is not a universal fix. Here three acquisitions are required from the full 1.2 V channel step (retain the third, discard the first two). If each acquisition plus conversion and overhead consumes 1 ms, repeating A,A,A,B,B,B retains one sample of each channel per 6 ms or about 166.7 samples/s **per channel**; this is not 1,000 retained samples/s.
+
+For an ideal 12-bit 3.3 V span, q = 3.3/4096 V and q/2 ≈ 0.402832 mV. With τ=80 ns, initial step 1.2 V, and the entire half-LSB budget allocated to settling, require t ≥ τ ln(1.2/(q/2)) ≈ 639.945 ns using volts consistently. A full 3.3 V step requires about 720.873 ns. Round a configured acquisition time upward to a supported setting after checking clock uncertainty and reserve margin for other errors. If the initial error is already within the budget, the mathematical RC bound is zero additional time, but the ADC still needs its specified minimum acquisition/conversion timing. Being within half an LSB in analog settling does not guarantee the exact ideal digital code when the true input is near a code boundary.
+
+**Independent practice:** repeat the table with α=1/2 and find the number of B acquisitions required starting from settled A: residual at the fourth is 0.075 V (fails) and at the fifth is 0.0375 V (passes). Build an independent spreadsheet or small model that carries h across every channel selection. Check same-channel repeat, A→B and B→A, initial conditions, unequal source resistance and different acquisition times. A mutant that resets h to zero before each measurement or replaces h with v before computing the transient must fail a suitable trace. For a real board, use safe known in-range inputs, the reference manual and sensor-drive requirements, compare alternating-channel versus single-channel conversions and vary acquisition duration. Record settings, source/reference tolerance, retained conversion rate and residual differences before deciding whether to increase sample time, change scan order, buffer the source, or redesign the front end. Treat the above values only as a host-side first-order model, not a measured analog circuit or a recommendation for a specific sensor.
+
 #### 7.3 Calibration in firmware and data quality
 
 Use explicit scale, offset, units, signedness and conversion model. For integer calculations, avoid overflow by widening before multiply; for scaled negative values use deliberate rounding. Validate range, treat saturated or stale readings appropriately, and do not substitute previous value without indicating freshness. Store raw and converted values where practical, along with calibration version.
