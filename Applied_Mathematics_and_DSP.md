@@ -352,6 +352,31 @@ Decimation by M keeps every Mth sample after adequate low-pass filtering to prot
 
 An STFT computes spectra from successive overlapping windows. At fs=100 Hz, N=200 and hop=50 samples, observation duration is 2 s, bins are 0.5 Hz apart, and the next feature is computed every 0.5 s. It does not provide a fresh independent 2-second observation every 0.5 s. For real-time causal use, the first full frame needs 2 s of data; timestamp the result consistently and budget compute time.
 
+### 7.3a Streaming windows: frame count, timestamps and missing samples
+
+An offline plot can use padding and future samples; a wearable firmware feature must not pretend it already has data that has not arrived. Choose a specific frame contract before comparing offline and live results. Here the contract is a uniform acquisition epoch, window length N, hop H (1 <= H <= N), and **complete, unpadded frames**. A frame is a group of consecutive acquisition slots, not just N numbers that arrived.
+
+- Frame j covers inclusive sample indices j*H through j*H+N-1. With M acquisition slots (starting at zero), the number of scheduled complete frames is zero if M<N; otherwise it is 1+floor((M-N)/H). Guard M<N before subtracting with unsigned integers.
+- The last acquisition timestamp is t0+(j*H+N-1)/fs. The midpoint timestamp is t0+(j*H+(N-1)/2)/fs. This midpoint convention labels the physical observation; it is not the time the result becomes available.
+- At 100 Hz, N=200 and H=50, the frame covers N/fs=2 s of sampling slots (1.99 s between first and last sample instants), with 75% overlap. Even if computation were instantaneous, the feature labelled by its midpoint cannot be available until 0.995 s later. Queueing, ADC/FIFO delivery and computation add more delay.
+
+**Trace a synthetic stream with 450 scheduled slots and a known missing sample at index 205** (the slot still exists, but no valid measurement was recorded). Mark a frame invalid if any slot is missing; keep the scheduled frame identity and its validity flag.
+
+| Frame j | First–last index | Midpoint (s) | Earliest final sample (s) | Valid? |
+| --- | --- | ---: | ---: | --- |
+| 0 | 0–199 | 0.995 | 1.99 | yes |
+| 1 | 50–249 | 1.495 | 2.49 | no |
+| 2 | 100–299 | 1.995 | 2.99 | no |
+| 3 | 150–349 | 2.495 | 3.49 | no |
+| 4 | 200–399 | 2.995 | 3.99 | no |
+| 5 | 250–449 | 3.495 | 4.49 | yes |
+
+Use a ring of N slots and validity flags; advance on each scheduled slot, and emit a frame result/invalid flag at the agreed boundary. A device with an acquisition-sequence gap must account for the missing slots or explicitly restart its epoch; do not collapse indices by deleting missing rows, silently substitute zeros, or carry a frame across an unknown reset. If the producer itself loses track of the acquisition timing, do not infer an exact uniform time grid without evidence. For a real live pipeline, compare acquisition and publication timestamps, measure computation/transport delay, and report coverage (valid frames / scheduled frames) alongside feature accuracy.
+
+**Independent exercise.** For N=4, H=2, M=9 and missing index 3, write the frame start/end pairs and their validity before writing a routine. Expected: (0,3) invalid, (2,5) invalid, (4,7) valid; slot 8 alone cannot finish the next frame. Test M=0, N-1, N, N+H-1, N+H, a gap at the first and last slot, multiple gaps and a reset. Check output against an independently sliced array, not only the same streaming implementation. Explain why overlap increases output rate but does not create independent observations or increase frequency resolution.
+
+**Library convention warning:** [SciPy ShortTimeFFT documentation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.ShortTimeFFT.html) and its [stft method](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.ShortTimeFFT.stft.html) describe a centered window and configurable boundary padding, including zero padding. The complete-frame policy above is an explicit teaching/firmware contract, not a claim about SciPy defaults. Match window, hop, timestamp alignment, padding, and treatment of missing samples when building a host reference. This example validates index/validity arithmetic, not a physical sensor or medical feature.
+
 ## 8. Estimation: combine a model with noisy observations
 
 Filtering deterministic sequences and estimating unknown physical state are related but different problems. A scalar Kalman estimator is a useful benign example for slowly varying room or skin-surface temperature in a synthetic dataset; it is not a medical measurement validation. Suppose x evolves by a random walk, x[n]=x[n-1]+w[n], and measurement z[n]=x[n]+v[n]. Process noise has variance Q, measurement noise variance R, and the noises are independent zero-mean. The estimate mean is m, and error variance is P.
