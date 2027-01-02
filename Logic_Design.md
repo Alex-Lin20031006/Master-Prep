@@ -298,6 +298,38 @@ For a four-input priority encoder, D3 has highest priority.
 
 Without valid, code zero would be ambiguous. A dash here means that lower-priority inputs do not affect this result, not unconnected hardware pins.
 
+### 4.2a — From a priority encoder to a fair round-robin arbiter
+
+Imagine four sensor/communication clients sharing one memory-write port. A request bit means that the client has one eligible item to transfer; a grant identifies which item is actually accepted. Static priority can repeatedly serve the same client when every client requests continuously. **Round-robin arbitration** keeps a small amount of state so that a persistent eligible request cannot be bypassed forever merely because of its port number.
+
+**Define the service contract first.** This is a teaching model with four ports (0–3), one item per service opportunity, and a shared synchronous resource that reports whether it can accept an item now. Sample the request mask and availability at a decision edge; no grant is issued when the resource cannot accept. It is not a full AXI ready/valid arbiter whose exposed valid and payload must remain stable under backpressure (see CH10). A real non-preemptive multicycle transfer must keep its owner until the documented completion point.
+
+- State: a two-bit pointer p names the first port to examine, initially 0.
+- If service is available, examine p, (p+1) mod 4, (p+2) mod 4, (p+3) mod 4 in that order; choose the first asserted request. Wrap from 3 to 0.
+- Set exactly that port's grant bit, accept one item and set p to (winner+1) mod 4. A mask of zero or unavailable resource produces no grant and preserves p.
+- Grant zero means nobody was accepted, not that port 0 won. One-hot grants distinguish these cases; if an encoded winner is exposed, add a valid bit.
+
+**Worked trace:** mask columns are R3 R2 R1 R0, with 1 meaning request asserted. Each row is one decision edge.
+
+| Requests | Service available? | p before | Grant mask | p after |
+| --- | --- | ---: | --- | ---: |
+| 1011 | yes | 0 | 0001 | 1 |
+| 1011 | no | 1 | 0000 | 1 |
+| 1011 | yes | 1 | 0010 | 2 |
+| 0000 | yes | 2 | 0000 | 2 |
+| 1011 | yes | 2 | 1000 | 0 |
+| 1011 | yes | 0 | 0001 | 1 |
+
+A fixed priority encoder as above would choose port 3 on every available row with mask 1011. The rotating pointer instead visits 0, 1, 3, 0; it skips inactive port 2 without wasting a service opportunity.
+
+**Fairness bound, not a clock-time guarantee.** A continuously eligible port is granted within at most four available service opportunities (at most three other accepted items first). To see why, count the ports preceding the target in the current circular order. An accepted competitor must lie before the target; moving the start to immediately after that competitor strictly reduces the number of ports ahead of the target. Newly arriving competitors cannot increase this count, and an unavailable cycle does not change it. The bound requires the target to stay eligible, no intervening reset, equal-priority rotation, and a resource that eventually offers service. An indefinitely busy resource, a disabled request, or an external priority override can invalidate a wall-clock latency bound. Fair access does not imply equal bytes per second if real transactions have different sizes.
+
+**Implementation and verification exercise:** Build a state-transition table first; derive a combinational winner from the current pointer and requests and update the pointer only when the modeled item is accepted. Exhaustively check all 4 × 16 × 2 = 128 one-step input/state tuples. Assert that the grant is zero or one-hot, is a subset of requests, and is zero whenever unavailable. Compare the chosen port with the minimum circular distance from p among eligible ports; assert pointer preservation without service. For a sustained request, vary the other three bits over four available opportunities and insert blocked cycles. Negative controls: rotate even when unavailable, or advance p by one from the old pointer instead of advancing past the accepted winner. Both violate the stated transition contract, even if a few all-requested traces happen to pass.
+
+**Check yourself:** If p=2 and only R0 is asserted, what is the next pointer? Answer: 1 after the transfer, not 3. If the port is blocked, no transfer occurs and p stays 2. In a project, report measured wait distribution and longest observed wait separately from this abstract bound, and document the unit of arbitration (item, beat, or transaction). Do not infer timing closure or bus compliance from a software model.
+
+Sources for the concepts: [University of Cambridge, SoC design and modelling: arbiter](https://www.cl.cam.ac.uk/teaching/1617/SysOnChip/materials.d/sp1-rtl/zhp711199d4d.html); [AMD UG1085, Round-Robin Arbitration](https://docs.amd.com/r/en-US/ug1085-zynq-ultrascale-trm/Round-Robin-Arbitration) describes a real DDR controller's final tie-break stage; its additional priority stages are not modeled here.
+
 ### 4.3 Full adder, ripple carry, addition/subtraction
 
 $$S=A\oplus B\oplus C_{in},\quad C_{out}=AB+AC_{in}+BC_{in}=AB+(A\oplus B)C_{in}$$
