@@ -520,6 +520,42 @@ The four-bit window is deliberately tiny for a hand trace; it is not a protocol 
 
 **Practice without hardware.** Implement only this state model using an externally supplied test Boolean for verified authentication and a synthetic context ID, never a homemade authenticator. Compare decisions and complete window state after each event against an independent set of previously accepted sequence numbers, discarding numbers outside the current window. Try window sizes 1, 2, 4 and 8; cover invalid/zero inputs, duplicates, out-of-order arrivals, jumps equal to or greater than W and an invalid high sequence followed by a valid late record. Deliberately move the state update before authentication and show why the valid late packet is then wrongly rejected. Explain why accepting a packet once per context does not, by itself, make stored health readings confidential or the product secure. This is a model-only test; it establishes no actual encryption, BLE security, persistent replay protection, or product compliance.
 
+### Worked I5a: useful diagnostics without copying private readings
+
+A **diagnostic** describes what happened to the system; a measurement describes what happened to the person or environment. The same firmware may need both, but they do not need the same destination. Printing a synthetic BPM for a learner in an interactive demo is different from recording an actual person's BPM in an operational log. A terminal, crash report, exported debug file or cloud log may be retained and viewed by someone else. Treat these as additional trust boundaries. For guidance see [MITRE CWE-532](https://cwe.mitre.org/data/definitions/532.html), [OWASP Logging Cheat Sheet: Data to exclude and Verification](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude), and [NIST IoT cybersecurity state awareness](https://pages.nist.gov/IoT-Device-Cybersecurity-Requirement-Catalogs/technical/state/).
+
+**Board-free contract:** use fictional heart-rate lines only. The application classifies each complete input attempt exactly once: accepted sample, rejected input, or overlong line. An overlong line is drained to its boundary and classified once, even if its prefix looks like a valid number; a quit command and normal end-of-stream are control events, not samples. This example assumes successful input acquisition except for the stated validation failures; an actual I/O error needs its own policy. Separate the authorized demo display and sample buffer from an operational diagnostic summary. Pass only an internal outcome code to the diagnostics module, not the raw line, the parsed value, a patient identifier, or arbitrary error text.
+
+| Synthetic input in order | Application action | Diagnostic category |
+| --- | --- | --- |
+| 78 | Accept into sample buffer | ACCEPTED |
+| TEST_NOT_REAL | Reject without changing sample buffer | INVALID |
+| 78 followed by 35 letters | Drain one overlong line; reject | TOO_LONG |
+| 90 | Accept into sample buffer | ACCEPTED |
+| q | Finish the session | None |
+
+For the fictional example, the sample buffer receives two numbers and the local demo may display their mean (84 BPM). The operational summary instead contains only accepted=2, invalid=1, too_long=1, plus any required bounded-counter flags. It must contain neither the readings nor rejected input. This is data minimization: collect only what is justified for the specific purpose. It is not anonymity; even activity counts may disclose behavior and must be protected and retained only as necessary.
+
+**Bound memory and counter range.** Repeated malformed samples must not create an indefinitely growing log or wrap a counter into a misleading small count. For a one-session outcome summary, define three counters and three overflow flags, initially zero. When an outcome arrives, increment its counter if below the chosen cap; otherwise hold at the cap and set its flag. A flag means additional events occurred beyond the reported count, not that the cap itself was reached. Ignore control events. In an implementation, validate the event code before indexing; choose an unsigned counter width based on the real observation interval and event rate. The toy cap of 3 below is intentionally small.
+
+| Outcome sequence | Accepted count / overflow | Invalid count / overflow | Too-long count / overflow |
+| --- | --- | --- | --- |
+| Start | 0 / false | 0 / false | 0 / false |
+| A, I, A | 2 / false | 1 / false | 0 / false |
+| Then A | 3 / false | 1 / false | 0 / false |
+| Then A, L | 3 / true | 1 / false | 1 / false |
+| Then I, I, I, control | 3 / true | 3 / true | 1 / false |
+
+Each row after Start is cumulative; A = ACCEPTED, I = INVALID, L = TOO_LONG. If counters are shared among tasks or copied for reporting, use a coherent synchronization/snapshot policy; a new session must reset counts and flags together. An exact total cannot be reconstructed from saturated counts. Real security/audit reporting may also require specific event metadata, protected time, access controls, integrity, rate limits and retention; these aggregate counters alone are not a complete audit trail. Do not disable required incident reporting just to minimize logs.
+
+**Independent practice:**
+1. Predict the two tables before implementing the module. Define three outcome codes and a summary function; use a fixed output schema and constant message templates. The diagnostic module should not accept sample text or BPM as arguments.
+2. Test each counter at cap−1, cap, cap+1; verify independent flags, control-event nonmutation, invalid outcome rejection, reset, zero samples and repeated overlong-line handling. Compare your results with a separate full-count tally of the test events, clipped to the cap only when producing expected results.
+3. Feed two synthetic sessions with different accepted values and different rejected strings, but the same outcome sequence. Their diagnostic summaries must match byte-for-byte. Use invented marker strings, including delimiter/control-character tests in the parser/log boundary. Redirect input and capture program stdout, stderr and any actual diagnostic file separately, so terminal input echo is not confused with application output. Check the diagnostic sink for exact expected fields and absence of rejected input; accepted measurements may appear only in the intentionally authorized demo display.
+4. Deliberately test a counter that wraps, a logger that echoes rejected text, and an overflow flag set when the cap is first reached. Your regression tests should fail for each defect. Explain why a successful synthetic test does not prove that real health records, crash dumps, BLE packets or storage are protected.
+
+A portfolio claim for this stage should be limited to the implemented and tested data-handling contract. Do not claim encryption, clinical validation, hardware security, or compliance from a log-minimization exercise.
+
 ## 8. Secure software update and lifecycle
 
 An over-the-air (OTA) update changes device software through a remote communication channel. Secure delivery is not enough; verify the update authorization, authenticity, integrity, compatibility and version at the device before booting it.
