@@ -338,7 +338,28 @@ On STM32, consult [ST AN4776 Rev. 5, §1.2.2 and §2.6](https://www.st.com/resou
 
 **PWM example:** In this ideal up-counting model, a compare value of 250 yields 250 active ticks out of 1000 if the configured output mode is active for count < compare. The nominal duty cycle is 25%. Other output modes, polarity, zero/full duty and update behavior differ.
 
-**Input capture example:** A 16-bit timer counts at 1 MHz. Two captures occur at 65,000 and 464, with at most one wrap between them. The unsigned modular interval is (464-65000) mod 65536 = 1000 ticks = 1 ms. If more than one wrap is possible, an extended timestamp or overflow tracking is needed. Take care that C integer promotions do not defeat intended wrap semantics.
+**Input capture example:** A full-range 16-bit up-counter runs at 1 MHz. Two captures occur at 65,000 and 464, with a known elapsed interval strictly less than 65,536 ticks (one complete counter period). The unsigned modular interval is (464−65000) mod 65536 = 1000 ticks = 1 ms. A longer gap needs an extended timestamp or independently reliable wrap tracking.
+
+### Worked E5b: elapsed time and deadline comparisons across counter wrap
+
+A **free-running counter** returns to zero after its maximum value. Let M be the number of distinct counter values (0 through M−1) in a fixed, continuously advancing up-counter mode. The remainder of elapsed ticks is the forward modular distance: if now ≥ start, use now−start; otherwise use M−start+now. It is the true elapsed time only if the two observations are ordered and the true elapsed interval is known to satisfy 0 ≤ elapsed < M. Neither the register width alone nor the order of the displayed values establishes that bound.
+
+| Counter M=256 (illustrative 8-bit full-range), start | Now | True elapsed ticks | Modular elapsed |
+| ---: | ---: | ---: | ---: |
+| 250 | 1 | 7 | 7 |
+| 5 | 9 | 4 | 4 |
+| 5 | 9 | 260 | 4 |
+| 5 | 5 | 256 | 0 |
+
+The third row has exactly one counter wrap but elapsed exceeds a full period. Merely knowing "at most one wrap" is not a sufficient general interval guarantee. The raw pair 5 and 9 cannot distinguish the second and third histories. Record an explicit bound (or a wider timebase) instead of guessing that a small difference means a short delay. At 1 MHz the full-range 16-bit period is 65.536 ms, not 65.535 ms.
+
+**C integer semantics.** If start and now are valid `uint16_t` captures from a full-range 16-bit counter, the expression `(uint16_t)(now - start)` obtains the modulo-65,536 difference. On many C targets, the subtraction of the two 16-bit operands is promoted to signed `int`; with start=65000 and now=464, an int capable of representing all uint16_t values gives −64,536, not 1000. The conversion of this result back to `uint16_t` is intentional and well-defined modulo 65,536. It is not equivalent to comparing the promoted subtraction directly with a timeout. A narrower hardware reload modulus is different: for ARR=999 (M=1000) and captures 998 and 3, elapsed=5 ticks in the bounded model, not 64,541 from a uint16_t conversion. Compute the forward distance using the actual modulus and arithmetic wide enough for its range, with a fixed timer configuration and coherent snapshots. See WG14 [C11 draft N1570, §§6.2.5, 6.3.1.1, 6.3.1.3 and 6.3.1.8](https://open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) for unsigned arithmetic, integer promotions, conversion and usual arithmetic conversions, and [ST AN4776 Rev. 5](https://www.st.com/resource/en/application_note/an4776-generalpurpose-timer-cookbook-stmicroelectronics.pdf) for timer modes and reload behavior.
+
+**Timeout versus ordering.** A relative timeout of D ticks (0 ≤ D < M) can be evaluated as modular_elapsed ≥ D if the actual elapsed time since start stays strictly below M until the decision is made. With M=256, start=250, D=10, expiry is at raw count 4. Polling at raw 250, 3, 4, 5 yields elapsed 0, 9, 10, 11 and expired false, false, true, true. Comparing now ≥ 4 directly would incorrectly report expiry at start. A threshold can be missed if the system polls only after an entire counter period has passed; use a wider clock or supported timeout API rather than relying on a wrapped remainder in that case.
+
+Sometimes two wrapped timestamps are given without a known earlier/later ordering, such as a current tick and a scheduled deadline. For an even M, assume their true signed separation is strictly between −M/2 and +M/2. Let d=(now−deadline) mod M, in [0,M−1]. d=0 means equal, 0<d<M/2 means now is later, M/2<d<M means earlier, and d=M/2 is ambiguous. At M=256, deadline=4, now=132 is exactly half the range, so this model cannot tell which is later. The ordering rule requires the half-period separation bound; the relative elapsed rule above requires a known start and the full-period elapsed bound. These are different contracts. See [RFC 1982 §§3.1–3.2](https://www.rfc-editor.org/rfc/rfc1982.html) for analogous power-of-two serial-number ordering; it does not establish an MCU timer's clock, rollover, or concurrency behavior. On RTOS targets prefer the documented timing APIs, such as FreeRTOS [xTaskCheckForTimeOut](https://github.freertos.org/Documentation/02-Kernel/04-API-references/03-Task-utilities/10-xTaskCheckForTimeOut) with its associated timeout state, especially if repeated blocking and wakeups must share one budget.
+
+**Independent practice:** Draw the last three counter values and first four after wrap for M=256. Fill the timeout decision table yourself. Build an abstract model in two ways: first simulate elapsed ticks by advancing a separate unbounded counter; then implement modular distance and the half-range ordering rule. Compare only within each stated contract, test equality, before/at/after expiry, durations 0 and M−1, exactly half range, reload M=1000, and an intentionally ambiguous full-period delay. Verify that plain timestamp comparison fails across rollover and using a full-width cast for an ARR-limited timer is wrong. In hardware, establish that the timebase runs through the interval (sleep, reset, prescaler/reload changes and asynchronous capture reads matter); use the target's documented overflow handling or a coherent extended timestamp if longer observation gaps are allowed. A host arithmetic trace is not evidence of hardware timing.
 
 ### Relative delay causes drift
 
@@ -634,7 +655,7 @@ See [P1](Projects.md#p1) for the planned virtual sensor and firmware core. Do no
 6. SPI transfer has one command, one dummy and three data bytes at 2 MHz. Ideal active clock duration?
 7. I2C register read as above reads four instead of two data bytes. At 400 kHz, ideal clock duration?
 8. A buffer receives 400/s with no consumption for 50 ms. What minimum approximate payload records accumulate?
-9. A timer clock at 1 MHz captures values 65530 and 14, at most one 16-bit wrap. Interval?
+9. A full-range 16-bit up-counter at 1 MHz captures values 65530 and 14; the true elapsed interval is known to be less than 65,536 ticks. Interval?
 10. Why should a mocked driver success not establish actual bus reliability?
 
 <details><summary>Answers</summary>
