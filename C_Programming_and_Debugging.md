@@ -638,6 +638,38 @@ Suppose an ordinary RAM variable contains 0x05 (0101). To set bit 1, OR with 1u 
 > [!CAUTION]
 > Memory-mapped registers can have side effects. A write-one-to-clear (W1C) register may require writing a mask rather than read-modify-write. Some registers clear on read. Read the device manual. volatile alone does not provide atomicity, mutual exclusion, or the hardware memory barriers a platform may require.
 
+### Worked example C3a — extracting and replacing a packed field
+
+A **bit field** in a specified binary format occupies several adjacent bits of a word. It may encode a small number, not just true or false. Imagine an ordinary eight-bit software configuration byte with bit 7 reserved, bit 6 enabling sample display, bits 5–3 holding a mode number, and bits 2–0 holding other settings. Here the layout is defined by our exercise, not by the compiler's C struct bit-field layout or an actual device register.
+
+| Bit index | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Original 0xB5 | 1 | 0 | 1 | 1 | 0 | 1 | 0 | 1 |
+| Field mask 0x38 | 0 | 0 | 1 | 1 | 1 | 0 | 0 | 0 |
+| Replacement 0x95 | 1 | 0 | 0 | 1 | 0 | 1 | 0 | 1 |
+
+The mode's **width** is three bits and its **offset** (least significant bit position) is 3. Its unshifted value can range from 0 through 7. To read it, mask and shift: (0xB5 & 0x38) >> 3 = 6. To replace it with mode 2, first clear **only** the mode bits (0xB5 & 0xC7 = 0x85), shift 2 into position (2 << 3 = 0x10), and combine (0x85 | 0x10 = 0x95). All other bits are preserved. Just OR-ing the shifted new value into the original byte would leave 0xB5 unchanged, incorrectly retaining mode 6. OR can set bits, but it cannot reset an old 1 to a new 0.
+
+A three-bit field physically holds numbers 0–7; a protocol can still forbid some of those values. If only modes 0–4 are defined, reject 5–7 as unsupported even though their encodings fit. In a validation API, an excessive field value such as 8 must not be silently truncated to zero. Test both representability and the separate application rule before mutation.
+
+**Generalize to a 32-bit ordinary RAM word.** On a C17 implementation providing uint32_t, accept only a nonnegative offset p<32 and width w between 1 and 32−p, after validating any signed inputs before converting to an unsigned type. Validate p before subtracting it from 32; avoid checking p+w alone in a type where that sum may overflow. Let low be UINT32_MAX if w=32, otherwise (UINT32_C(1) << w) − 1. Only evaluate the selected case: do not shift a 32-bit operand by 32. Form mask by shifting low left by p. The valid range check ensures the mask fits the word. A high bit at p=31, w=1 is legal; p=31, w=2 is not.
+
+- Extract: (word & mask) >> p.
+- Replace: require value ≤ low, then combine (word & (UINT32_MAX ^ mask)) with (value << p) using bitwise OR. Use appropriately sized nonnegative operands (e.g. uint32_t for the field value and word), not narrow signed values. The XOR here computes the complement within the 32-bit word, without accidentally introducing unrelated bits from a wider type.
+- Publish the result only on success: for an output-pointer API, check the pointer and all descriptor/value constraints first, and preserve the caller's valid object on failure. A non-NULL pointer is not proof that it is valid writable storage.
+
+C applies integer promotions before shifts; the left operand's promoted type matters, not just the assignment target. On a common target with 32-bit int, shifting signed 1 left by 31 cannot represent the positive result in int, and shifting by 32 is invalid even with an unsigned 32-bit operand. Assigning into uint32_t after either problematic expression does not repair it. See [WG14 N1570 §§6.3.1.1, 6.5.7, 6.5.10–12](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) for promotions, shifts and bitwise operations, and [SEI CERT C INT34-C](https://wiki.sei.cmu.edu/confluence/spaces/flyingpdf/pdfpageexport.action?pageId=87152418) for defensive shift bounds. For a different word format, rederive the bounds rather than assuming that every int has 32 bits.
+
+**Independent practice:** Starting with 0xB5, replace mode 6 with 1, then attempt mode 8. Predict both resulting bytes and success statuses. Implement the fixed-field operations first; then implement the general descriptor with status and unchanged output on failure. Compare the result against an independent bit-by-bit reference, choosing each bit from either the original word or the new value. Include all-zero/all-one words, offset 0/31, width 0/1/32, out-of-range offset or width, maximum value, one above maximum, and unsupported modes. Check both extraction of the inserted value and preservation of every bit outside the field; deliberately use OR without clearing and truncate on invalid input to prove the tests can detect those mistakes.
+
+<details><summary>Check your prediction</summary>
+
+Mode 1 produces 0x8D (0x85 | 0x08) with success. Mode 8 is rejected, leaving 0x8D unchanged. A full-width field has mask 0xFFFFFFFF and valid offset 0. Its maximum uint32_t value is legal; if your input type is wider, reject 4294967296 before narrowing. Never treat a zero-width or out-of-bounds descriptor as a successful update.
+
+</details>
+
+**Transfer to firmware:** bit numbering within an integer is not byte order on a wire. Define both the field layout and serialized octet order explicitly; C struct bit-field allocation order and padding are implementation-defined or otherwise not portable as a wire layout (N1570 §6.7.2.1). This exercise modifies ordinary RAM only. Do not reuse a read-modify-write formula blindly for write-one-to-clear, read-sensitive, or shared peripheral registers. Check the actual manual and ownership/atomicity rules first.
+
 ### Document a function's responsibilities
 
 | Contract component | Question |
