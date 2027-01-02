@@ -423,6 +423,36 @@ flowchart TD
 
 For independent Gaussian noise and linear models, the Kalman filter gives the conditional mean/covariance under the assumed model. In a general linear state-space model, prediction is P_prior=A P A^T+Q; gain K=P_prior C^T(C P_prior C^T+R)^(-1). Implement the solve using matrix factorization rather than forming an inverse. The innovation sequence and covariance should be examined to test consistency. Extended and unscented filters approximate nonlinear models; they are not universally better. Begin with validating a simple scalar model against synthetic sequences and documented measurement conditions.
 
+### Worked example E8a — prediction-only steps during missing observations
+
+An estimator's state is not a fresh sensor measurement. Suppose a synthetic, nonmedical room-temperature sensor produces one scheduled slot per second. At time zero the estimated mean is 20 °C and its error variance is 3 °C². Use the scalar random-walk model above, with independent process increments of variance Q=1 °C² per one-second interval and independent measurement noise of variance R=4 °C². Assume a known, exogenous missing-observation schedule for this exercise (whether a measurement is missing reveals no extra information about the temperature).
+
+When time advances one slot, always predict: the mean stays unchanged and the variance increases by Q. If the scheduled measurement is absent, skip the correction and keep the predicted mean and variance. A missing value is not a value of zero. If a measurement arrives and is valid, perform the innovation/gain/correction steps; the measurement should refer to the current model time. See [Stanford STATS 306B, lecture 11](https://web.stanford.edu/~lmackey/stats306b/doc/stats306b-spring14-lecture11_scribed.pdf) for the conditional Gaussian measurement update and [MathWorks state-space update documentation](https://www.mathworks.com/help/econ/ssm.update.html) for the distinction between prediction and filtering with missing observations.
+
+| Time (s) | Measurement (°C) | Predicted mean | Predicted P (°C²) | Gain K | Final mean (°C) | Final P (°C²) | Result kind |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 0 | Initial prior | — | — | — | 20 | 3 | Initialized |
+| 1 | 24 | 20 | 4 | 1/2 | 22 | 2 | Corrected |
+| 2 | Missing | 22 | 3 | — | 22 | 3 | Predicted only |
+| 3 | Missing | 22 | 4 | — | 22 | 4 | Predicted only |
+| 4 | 26 | 22 | 5 | 5/9 | 24.2222 | 2.2222 | Corrected |
+
+Notice that the estimate at seconds 2 and 3 has the same numerical value but greater uncertainty. At time 4 the innovation is 4, and the gain is 5/(5+4), so the mean moves by 20/9 and the variance becomes 20/9. Returning 22 with no quality indication during the gap would conceal the absence of fresh observations. If you delete the missing slots and predict only once between the accepted measurements, the prior variance at time 4 is 3, not 5, and the gain would be incorrectly reduced to 3/7.
+
+**A gap is elapsed model time, not a number of received messages.** For this particular random walk, if d whole model intervals elapsed with no intervening usable observations, the predicted variance is P+dQ and the predicted mean is unchanged. Consume all elapsed intervals, even when receiving no packets. For example, three intervals from time 1 to time 4 add three units to P=2. Q=0 gives no variance growth in this model. Continuous-time noise models or general state transition matrices require their own interval-dependent prediction, so do not apply P+dQ to every Kalman filter. Timestamp with model time and preserve the most recent actual acquisition timestamp. A duplicate or late measurement must not masquerade as a new current-time observation; define an explicit discard or correctly time-aligned reprocessing policy.
+
+**Numerical and data-quality contract.** For this exercise require finite initial mean and nonnegative finite P, Q, strictly positive finite R, nonnegative representable elapsed time, and finite measurements when present. Carry P in squared units and standard deviation sqrt(P) in the measured units. With exact arithmetic S=P_prior+R>0, K lies in [0,1), and the corrected variance stays nonnegative and never exceeds P_prior. On an actual floating-point target, also check intermediate finiteness, overflow/underflow, division validity, and the covariance update; Joseph form reduces some numerical cancellation but is not a blanket guarantee. A present zero is a valid numerical measurement if the application range permits it; use a separate presence/validity marker. A missing observation due to motion, saturation, or another state-dependent process may itself be informative, which violates the simplified schedule assumption; record the reason and validate the actual estimator and coverage rather than assuming the model is exact.
+
+**Independent exercise.** Keep the same starting state, Q and R. Use measurements 24, missing, 20, missing at times 1–4. Trace predicted mean and variance, gain, final mean/variance and result kind before implementing a host version. Test all-missing data (mean unchanged, variance P0+dQ), Q=0, P0=0, a present zero, two consecutive gaps, late/duplicate timestamps and rejected parameters. Compare a multi-slot prediction with repeated single-slot predictions, and compare small sequences against an independently constructed joint-Gaussian reference. The reference can use Cov(x_i,x_j)=P0+min(i,j)Q; the observed covariance matrix adds R only on its diagonal, and the cross-covariance of the current state with each available observation follows the same formula. Omit missing observations rather than inserting zeros. For small cases, condition the current state on available observations using a matrix solve, then compare mean and variance with the recursive filter. This is a numerical-model check, not sensor validation.
+
+<details><summary>Check your trace</summary>
+
+At time 1, (mean,P)=(22,2). At time 2 it is (22,3), predicted only. At time 3, P_prior=4, K=1/2 and innovation=−2, resulting in (21,2), corrected. At time 4 it is (21,3), predicted only. A missing slot should neither freeze uncertainty when Q>0 nor introduce a measurement of zero. Explain why the actual prediction error in one realization need not equal its model variance.
+
+</details>
+
+For wearable development, report last valid sample age, observation count/coverage, estimator status and model uncertainty alongside the estimate. Never present predicted-only data as if an actual measurement were taken, especially when handling physiological signals. A simulated filter that agrees with a Gaussian oracle is not clinical evidence.
+
 ### 8.1 Hypothesis tests and classification metrics
 
 A binary decision uses a threshold, so sensitivity and specificity are conditional probabilities. For true positives TP, false positives FP, true negatives TN and false negatives FN:
