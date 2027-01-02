@@ -467,6 +467,38 @@ Accuracy=(TP+TN)/total; precision=TP/(TP+FP); recall=TP/(TP+FN); F1=2×precision
 Use synthetic or properly licensed and authorized inputs. Personal data and health-related signals are sensitive; do not publish raw identifiable records in a learning repository. Product validation must go beyond unit tests, and technical metrics are not a clinical claim.
 
 
+### Match detected events one-to-one before computing event metrics
+
+A detector may report the time of each pulse-like event rather than a class for every sample. A measurement of average rate can look correct even if the individual events are wrong: two missed events and two false detections can cancel in the total count. **Event-level evaluation** compares detected event times with independent reference event times over an explicitly defined observation interval. The [PhysioNet WFDB annotation-comparison guide](https://www.physionet.org/physiotools/wag/evnode10.htm) and [bxb documentation](https://www.physionet.org/physiotools/wag/bxb-1.htm) illustrate the concept of matching annotations within a time tolerance. The simpler rule below is our own board-free exercise, not the WFDB comparator or a medical standard.
+
+**Contract for this exercise:** one synthetic event class, two finite lists of strictly increasing integer timestamps in milliseconds on the same clock, and nonnegative tolerance T. Match a reference r with a detection d only when |d−r| ≤ T. No event may belong to two pairs. All evaluated timestamps are inside a predefined interval; invalid or duplicate timestamps within either list are rejected explicitly under this toy contract, not silently deleted. If a real detector can produce multiple events with identical timestamps, define how to count those separate detections before evaluating. Do not silently remove extra detections to improve a score.
+
+| Reference events (ms) | Detected events (ms) | T (ms) |
+| --- | --- | ---: |
+| 100, 200, 300 | 95, 103, 205, 340 | 10 |
+
+| Comparison using the earliest remaining reference and detection | Action |
+| --- | --- |
+| r=100, d=95 | Match; signed error −5 ms |
+| r=200, d=103 | Detection too early; unmatched false positive |
+| r=200, d=205 | Match; signed error +5 ms |
+| r=300, d=340 | Reference too early; unmatched false negative |
+| Reference list exhausted, d=340 remains | Unmatched false positive |
+
+The result is TP=2, FP=2, FN=1. Precision is 2/4=0.5, recall is 2/3≈0.667, and F1 is 2×TP/(2×TP+FP+FN)=4/7≈0.571. Matched-event mean signed timing error is 0 ms and matched-event mean absolute timing error is 5 ms, not zero. These timing errors are conditional on a match and must not substitute for detection precision and recall. Without an explicitly defined collection of negative opportunities, this task does not naturally have a true-negative count. If one list is empty, all events in the other list are unmatched; when a metric has a zero denominator, report it as undefined.
+
+**Two-pointer matching policy (maximum number of matched pairs under this specific tolerance model):**
+
+1. Compare the earliest remaining r and d. If d < r and r−d > T, consume d as a false positive: it is too early for every remaining reference. If r < d and d−r > T, consume r as a false negative: it is too early for every remaining detection.
+2. Otherwise the pair is permitted. Consume both and record one match. Repeat until either list ends, then count the remaining events in the other list as unmatched.
+3. In C, when comparing nonnegative timestamps, subtract the smaller timestamp from the larger after comparison rather than forming unchecked r+T or d+T. Use a signed type sufficiently wide for signed timing errors before subtraction, and check count/error-sum bounds. No need to scan each list repeatedly: each cursor only advances, so the matching pass needs O(R+D) time (R and D are list lengths), assuming sorted validated inputs. Reporting all matched pairs takes additional output memory.
+
+Why match the earliest permitted pair? In this one-dimensional problem, an early event too far from the opposing early event cannot match a later one. When the earliest two can pair, an optimal-cardinality pairing can always be rearranged to include them: if both were unmatched, add the pair (contradicting optimality); if exactly one was unmatched, replace the other's pair; if both were matched to later events, exchange those two partners. The later-to-later pair stays within T because both timestamps are in sorted order and their old cross-pairs were within T. This preserves the number of matches. The policy maximizes the count, not necessarily the smallest combined timing error; timing-error statistics can depend on the chosen pairing. For instance R=[10,17], D=[4,12], T=6 gives two matches (10↔4, 17↔12); selecting the globally closest pair (10↔12) first leaves only one possible match in that example.
+
+**Independent implementation and checks:** first trace both examples. Implement this matching rule with separate indices and report the counts and paired timing errors. For short inputs, independently enumerate allowed one-to-one assignments and calculate the maximum cardinality, then compare with the two-pointer result. Test exact ±T, T=0, empty lists, duplicate/unsorted inputs, close events competing for one detection, extra detections, timestamps near the maximum stated integer value, and the unmatched tail. Assert TP+FN=R and TP+FP=D. A deliberate mutation that permits reuse of one reference or uses strict < T rather than ≤ T must fail tests. Separately compare annotation time (the event's estimated occurrence) with output availability time (when the detector emits it); a detector that emits a correct timestamp late may still violate a real-time latency requirement.
+
+For actual wearable studies, [Wrist PPG During Exercise v1.0.0](https://physionet.org/content/wrist/1.0.0/) provides ECG reference R-peak annotations, not automatically ground-truth wrist optical peak times. Physiological delay between electrical cardiac activity and peripheral optical pulse, clock alignment, missing reference intervals and a detector's own processing delay complicate matching; specify the target event definition, time basis, inclusion policy and justified tolerance before examining held-out results. Do not increase T after inspecting test discrepancies to make results look better. This exercise establishes only a synthetic matching/evaluation method, not validated PPG beat detection, clinical accuracy, or latency on hardware.
+
 ### Evaluating a signal-quality gate: accuracy is not availability
 
 A wearable estimator can return a fresh estimate or explicitly decline to report one (**abstention**). A signal-quality gate is a decision about whether to report, not proof that a reported value is correct. A stale value displayed from an earlier window is not a fresh result. Store the timestamp, status and reason for a missing or rejected output as well as the value, rather than representing every failure as zero.
