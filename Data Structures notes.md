@@ -447,6 +447,38 @@ For a Python reference, [Python 3.12 graphlib.TopologicalSorter](https://docs.py
 
 Dijkstra's algorithm uses a priority queue and assumes nonnegative edge weights. It is useful as an algorithm exercise on a network cost graph. With negative weights, choose another suitable algorithm and determine whether reachable negative cycles make minimum distances unbounded.
 
+### Worked D8b: shortest paths with nonnegative costs (Dijkstra)
+
+Suppose a **simulated** gateway can forward a record through a fixed directed graph. Every existing edge has a known nonnegative integer cost in the same artificial units. A lower total cost is preferable; a zero-cost edge is legal and is not a missing edge. We want the cheapest path from one source to each vertex, not the fewest hops. Costs are fixed during the calculation, not measured BLE reliability or real latency.
+
+Use A→B (9), A→C (2), C→B (1), C→D (8), B→D (0), and isolated vertex E. Keep a distance estimate for every vertex, a predecessor ID to reconstruct a path, and a settled flag. Initialize A's estimate to zero and every other estimate to infinity (UNKNOWN so far). Initially no vertex is settled.
+
+- Select an unsettled vertex with the smallest **finite** distance (break ties by declared ID for reproducibility). If none exists, stop; all remaining vertices are unreachable.
+- Mark that vertex settled: its minimum distance is now final. For each existing outgoing edge to an unsettled neighbor, compute the candidate distance = current distance + edge cost. If strictly smaller than the neighbor's estimate, replace the estimate and predecessor. This improvement operation is **relaxation**. An equal value need not change the predecessor.
+- Iterate until no finite unsettled estimate remains. For a single destination, stopping when that destination is settled is safe; stopping when it first receives an estimate is not.
+
+| Vertex just settled | A | B | C | D | E | Improvement |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Before any | 0 | ∞ | ∞ | ∞ | ∞ | A is source |
+| A | 0 | 9 | 2 | ∞ | ∞ | B from A; C from A |
+| C | 0 | 3 | 2 | 10 | ∞ | B and D from C |
+| B | 0 | 3 | 2 | 3 | ∞ | D from B, via the zero-cost edge |
+| D | 0 | 3 | 2 | 3 | ∞ | No outgoing edge |
+
+The path to D is A→C→B→D, cost 2+1+0=3. The two-hop A→B→D costs 9, and A→C→D costs 10. A BFS hop count cannot distinguish these costs. Freezing B at first discovery would incorrectly report 9 rather than 3. The smallest unsettled estimate can be finalized because any hypothetical cheaper path to that vertex must first cross from the settled region to an unsettled vertex; that crossing was already considered, and remaining nonnegative costs cannot reduce it. A negative edge breaks this reasoning. See [MIT 6.006 Lecture 13](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/resources/lecture-13-dijkstra/) and [Princeton Algorithms §4.4](https://algs4.cs.princeton.edu/44sp/) for the nonnegative shortest-path method.
+
+**Bounded C design.** For this specific exercise, n is between 1 and 16, vertex IDs are 0 through n−1, there is at most one edge per ordered pair, and 0 ≤ cost ≤ 4000. Validate the whole graph, source ID and all costs before computation; reject malformed or negative costs before any unsigned conversion. Store edge presence separately from weight. A shortest path can be made simple by removing nonnegative cycles, so its cost is at most (n−1)×4000. A single relaxation from a settled vertex has candidate cost at most n×4000 ≤ 64000. Thus a uint16_t distance can reserve 65535 for infinity without conflating a legal finite candidate. Use wider unsigned arithmetic for the candidate, or check representability before adding; never add a cost to infinity. If enlarging the bounds, rederive this proof rather than silently wrapping, saturating, or mislabeling an out-of-range distance as unreachable. See the arithmetic assumptions in [Princeton's DijkstraSP documentation](https://algs4.cs.princeton.edu/code/javadoc/edu/princeton/cs/algs4/DijkstraSP.html).
+
+For a tiny graph, select the minimum by scanning the array and scan its adjacency-matrix row for outgoing edges. This is O(n²) work and O(n²) matrix storage, plus O(n) working state, with no heap allocation required. A sparse adjacency list and indexed binary min-heap can instead give O((V+E) log V) time for V≥2; choose based on data size, fixed memory budgets and measured target costs, not the asymptotic expression alone. Follow predecessor links backwards only for a reachable destination, stop at the source, and bound traversal by n−1 links. Each assigned predecessor was settled earlier, so this version avoids predecessor cycles even with zero-cost edges. Different valid shortest paths may have the same distance.
+
+**Independent practice.** Change C→B to cost 10: predict the distances, settlement order and path to D before implementing a fixed-size C version. Compare its distance results with an independent exhaustive enumeration of all simple paths on tiny graphs. Check reconstructed path costs and edges, not just the distance array. Include a single vertex, disconnected destinations, zero-weight edge/cycle, equal-cost paths, directed asymmetry, invalid source/negative edge, maximum weight, and a test reproducing B's improved estimate in the first trace. Mutate the implementation to refuse improvements after first discovery or treat cost zero as absent: tests should fail. A model that assumes fixed nonnegative edge costs does not establish an actual radio route or deadline.
+
+<details><summary>Check your prediction</summary>
+
+After A, B=9 and C=2. C settles next; B remains 9 (candidate 12), D becomes 10. B settles next and improves D to 9 via B→D; D settles, and E stays unreachable. Final distances A,B,C,D,E are 0,9,2,9,∞. The route to D is A→B→D. The correctness requirement is the minimum cost and a valid path; deterministic tie-breaking is this exercise's optional reproducibility convention.
+
+</details>
+
 ### 8.1 Disjoint-set union: incremental undirected connectivity
 
 Suppose a simulated sensor gateway inventories six fixed node IDs, 0–5, and receives a stream of undirected link additions. We want to know whether two nodes belong to the same connected component without searching the entire link graph each time. **Disjoint-set union (DSU)**, also called **union-find**, stores a partition: every node belongs to exactly one group, and groups can merge. It answers connectivity for this addition-only graph, not routing, link quality, direction or actual radio availability.
