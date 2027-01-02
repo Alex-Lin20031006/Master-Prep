@@ -355,6 +355,45 @@ A bubble pauses EX in cycle 4, and forwarding supplies the load result in cycle 
 | Data | Needed output has not become available | Forward, stall, schedule independent operation |
 | Control | Correct next PC is not yet known | Stall, predict, squash speculation on misprediction |
 
+#### 7.0a Forward the newest value, not just any matching register
+
+A **forwarding unit** (bypass network) selects an operand that has been calculated but has not yet reached the architectural register file. A **load-use interlock** holds a consumer when the value it needs is not available in time. These are separate decisions: matching register numbers tells us which value is required; readiness tells us when it can be used.
+
+Use the same five-stage single-issue, in-order model as O7. Assume separate instruction/data memory, no misses, no branches or exceptions in the traces, ALU results available after EX, load data after MEM, forwarding from EX/MEM and MEM/WB to EX, and a WB write visible to a same-cycle ID read. A load's EX result is its address, **not** the loaded data. Consider only ADD, ADDI and LW here; stores, branch comparisons and multi-cycle operations may need other forwarding paths or stall rules.
+
+**O7a. Two earlier writes to the same register.** I1 = `addi x1,x0,4`; I2 = `addi x1,x0,9`; I3 = `add x3,x1,x1`. Both I1 and I2 produce x1, but I3 logically follows I2.
+
+| Instruction | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| I1 (x1=4) | IF | ID | EX | MEM | WB | — | — |
+| I2 (x1=9) | — | IF | ID | EX | MEM | WB | — |
+| I3 (x3=18) | — | — | IF | ID | EX | MEM | WB |
+
+At the start of I3's EX in cycle 5, the EX/MEM latch holds I2's result (9); the MEM/WB latch holds I1's result (4). Pick 9 independently for both actual source operands. Picking 4 on either path produces the wrong arithmetic result even though that producer's destination register matches. No stall is needed.
+
+**O7b. A newer but not-ready load.** Replace I2 with `lw x1,0(x2)`, with x2=8 and the word at address 8 equal to 44. In cycle 4 I2 is in EX and I3 is in ID; I3 must wait because the required new x1 is not ready for cycle 5.
+
+| Instruction | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| I1 (x1=4) | IF | ID | EX | MEM | WB | — | — | — |
+| I2 (load x1=44) | — | IF | ID | EX | MEM | WB | — | — |
+| I3 (x3=88) | — | — | IF | ID | ID stall | EX | MEM | WB |
+
+Hold the fetch PC and IF/ID state for one cycle; insert an invalid bubble into ID/EX, letting older instructions advance. In cycle 5 I2 reads the word while EX is empty; I3 receives 44 from MEM/WB in cycle 6. The older 4 is not a fallback, nor is address 8 the correct operand. Under these stated assumptions, three instructions take eight rather than seven cycles, including filling and draining the pipeline.
+
+**Operand selection and stall contract.**
+
+- Read only decoded source operands (ADD reads rs1 and rs2; ADDI and LW read rs1, not an rs2 register). A bit pattern that happens to equal an earlier rd inside an immediate is not a register dependency.
+- A producer must be valid, actually write a register and have nonzero rd equal to the source. RV32I x0 always reads zero; a write to x0 is not a dependency. A valid LW into x0 must still perform its memory access and retain ISA-required exceptions and side effects.
+- For each true EX source, check a matching valid EX/MEM producer before MEM/WB, then the register-file operand captured in ID. If the newest match is not ready, it cannot be replaced with an older match. In this model the separate ID interlock already prevents a consumer from entering EX immediately after a matching load. Invalid bubbles have no architectural register or memory effects.
+- At ID: stall when the valid instruction currently in EX is a load with nonzero rd also read by the valid decoded consumer. Do not discard or execute the held consumer twice. If memory or the execution stage has variable latency, readiness/backpressure must be extended beyond this one-cycle rule.
+
+**Independent practice.** First draw cycle tables for O7a and O7b without looking back. Then model just these three instructions using a small stage-state simulator, and compare final registers and the sequence of retired register writes with a sequential interpreter of the same instructions. Separately predict each instruction's earliest EX cycle from program order and its latest earlier writer (ALU result: one cycle later; load result: two cycles later). Test a repeated destination, both operands sharing a destination, a load followed by an independent ADDI whose low immediate bits resemble rd (e.g. `lw x1,0(x0); addi x3,x0,1`: no dependency under the model), and `lw x0,0(x0); add x3,x0,x0` (no dependency, one memory read, x3=0). Include empty input and initial register values that distinguish stale from correct results. Deliberately reverse bypass priority, remove the load-use check, ignore x0 or interpret unused fields as operands; check that either result or predicted timing rejects each change.
+
+Competency: explain why a forwardable value is different from a correct value, demonstrate both EX- and WB-path dependencies with an independently predicted cycle table, and identify the assumptions before extrapolating to the MCU in a lab. This is an abstract teaching datapath, not timing measured on an ARM or RISC-V product.
+
+Primary reading: [MIT 6.5900, Fall 2023, Lecture 5, slides 7–21](https://csg.csail.mit.edu/6.5900F23/Lectures/L05.pdf) (stalling, read/write qualification and bypass timing); [RISC-V RV32I v2.1, January 2026 manual](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html) (register x0 and loads). ISA semantics do not prescribe this particular pipeline.
+
 #### 7.1 Branch prediction and out-of-order execution
 
 Predict next fetch address early rather than wait for the branch to resolve. Direction and target are separate prediction problems. A wrong guess squashes younger wrong-path instructions and restores correct architectural execution. A two-bit saturating counter is a small educational model: states 0,1 predict not-taken; 2,3 predict taken. Increment on taken, decrement otherwise, clamp at 0 and 3. Starting at 2, outcomes T,T,N,T produce 3,3,2,3, with one wrong prediction.
