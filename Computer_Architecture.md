@@ -804,6 +804,38 @@ flowchart LR
 
 For original technical context see the [Roofline technical report](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html).
 
+#### 14.1 Fuse two processing stages: fewer bytes, same useful work
+
+A practical way to improve a streaming sensor pipeline is **loop fusion**: perform consecutive independent stages on one sample before moving to the next sample. The goal here is to avoid storing a temporary array, not to claim that a faster CPU or an FPGA automatically saves energy.
+
+Suppose N=1,000,000 synthetic binary32 samples x are calibrated as y=scale*x+bias, then transformed into a squared residual z=(y-baseline)^2. Count two floating-point operations (FLOPs) in calibration and two in the residual stage. Assume the constants stay in registers, input/output arrays do not overlap, all samples are independent, and the required output is z, not y. The two versions must use equivalent numerical semantics.
+
+| Separate passes | Fused pass |
+| --- | --- |
+| Read x, calculate y, store y array | Read x, calculate y |
+| Read y, calculate z, store z array | Keep y locally, calculate and store z |
+| Intermediate array must be available for the second pass | No full intermediate array needed |
+
+Start with a deliberately simple data-movement model: every array read/write listed below crosses the same modeled memory boundary exactly once, with no cache-line refill, write allocation, writeback overhead, or other traffic. Real DRAM traffic may be lower if y stays cached or higher due to extra transactions. Requested bytes are not necessarily actual memory-controller bytes.
+
+| Metric, for N=1,000,000 | Separate | Fused |
+| --- | ---: | ---: |
+| Useful FLOPs | 4,000,000 | 4,000,000 |
+| Array transfers per sample (4 bytes each) | 4 | 2 |
+| Modeled traffic (decimal MB) | 16 MB | 8 MB |
+| Operational intensity (FLOP/byte) | 0.25 | 0.50 |
+| Bandwidth roof at 8 GB/s | 2 GFLOP/s | 4 GFLOP/s |
+| Roofline at 4 GFLOP/s compute peak | 2 GFLOP/s | 4 GFLOP/s |
+| Ideal lower bound on runtime | 2 ms | 1 ms |
+
+Derive both bounds: with F useful operations and B bytes, the compute time cannot be less than F/P_peak, and the transfer time cannot be less than B/BW when those ceilings apply. The roofline time bound is the larger of these two times, not their sum. It is not a latency prediction: work and transfers may not overlap completely, and dependencies, cache locality, launch overhead and instruction mix all matter. The two-fold improvement is in an ideal modeled bound, not proof of a two-fold application speedup. Use FLOP/s consistently; a fused multiply-add instruction counts as two conventional FLOPs and need not have the same rounding as a separate multiply and add.
+
+**Correctness before measurement:** establish the required numerical contract, including NaNs/infinities if they are accepted, rounding and tolerance, and whether y is part of the public result or a diagnostic. A streaming rewrite may change floating-point contraction or intermediate precision. For example, in binary32 with round-to-nearest, scale=1+2^-23, x=1-2^-23, bias=-1: a multiply rounded to binary32 followed by an add produces y=0; a correctly rounded fused multiply-add produces y=-2^-46. Neither result licenses silently changing the expected behavior. Select and document the floating-point mode, and test the outputs against an independent reference. See [Clang floating-point options](https://clang.llvm.org/docs/UsersManual.html#controlling-floating-point-behavior) and [NERSC Roofline guidance](https://docs.nersc.gov/tools/performance/roofline/).
+
+**Independent practice:** calculate the new traffic and roofline if the final product also needs the entire y array. The fused version must store y as well as z, so it moves 12 MB in the stated model, has intensity 1/3 FLOP/byte, and the bandwidth roof is about 2.67 GFLOP/s. Its ideal time bound increases to 1.5 ms. Implement separate and fused host versions independently; verify N=0 (no operations or transfers; do not divide by zero to calculate intensity), N=1, an irregular tail length, signed/zero and boundary values, and randomized finite inputs. Use a trace or explicit byte-count model and a reference that preserves the required intermediate rounding.
+
+In a later benchmark, preallocate arrays, check output equivalence before timing, prevent dead-work elimination, document compiler flags and workload, vary size across cache levels, and distinguish calculated requested bytes divided by duration from measured memory traffic (if supported counters are available). Record repeated timing, throughput, and variability at the same boundary; report memory footprint separately. An MCU without DRAM uses a different boundary and may have different data formats, so this example is not a board benchmark. See the [NVIDIA CUDA best-practices bandwidth discussion](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#effective-bandwidth-calculation) for one example of requested-versus-actual transfer accounting.
+
 <a id="arch-09"></a>
 
 ### 15. Measurement-driven architectural choices
