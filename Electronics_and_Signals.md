@@ -100,6 +100,35 @@ An undriven input may float at an unknown level. A pull-up biases a released sig
 
 A digital signal is still analog voltage/current underneath. Register configuration cannot fix an incompatible electrical interface. Review [Logic Design](Logic_Design.md) for noise margins and [Embedded System Design](ESE_Core/01_Embedded_System_Design.md) for buses.
 
+#### 3.1 Schmitt-trigger input, leakage and release timing
+
+A sensor interrupt pin may be open-drain and active-low: the sensor pulls the line low to signal an event, then releases it. When released, the pull-up charges the capacitance of the line. A slow or noisy edge can cause ordinary CMOS receivers to switch repeatedly or draw extra supply current if their input transition requirements are violated. A **Schmitt trigger** uses two different switching thresholds to reduce unwanted toggling, but cannot make a weak pull-up reach the required voltage. See [TI SCEA046B, Understanding Schmitt Triggers](https://www.ti.com/lit/ab/scea046b/scea046b.pdf) and [TI SCBA004E, Implications of Slow or Floating CMOS Inputs](https://www.ti.com/lit/an/scba004e/scba004e.pdf), especially the discussion of pull resistors.
+
+**Two thresholds, one bit of history.** With an ideal non-inverting receiver, a rising transition crossing the upper threshold V(T+) sets the output high; a falling transition crossing the lower threshold V(T−) sets it low. Between them the output retains its preceding state. The hysteresis width is V(T+)−V(T−). For a classroom state model, use fixed thresholds of 2.0 V and 1.0 V, inclusive comparisons and an initial low state. These are illustrative, not a particular MCU's guarantees.
+
+| Input (V) | 0.2 | 1.7 | 2.0 | 1.7 | 1.1 | 1.0 | 1.7 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Output | 0 | 0 | 1 | 1 | 1 | 0 | 0 |
+
+At 1.7 V the same input can produce either output; history matters. A real datasheet specifies ranges for the switching thresholds and sometimes a minimum hysteresis width. Use a specified guarantee with margin, not the typical value or equality to a nominal threshold. For ordinary inputs, VIH(min) / VIL(max) define guaranteed logic-level regions, not exact switching voltages. Hysteresis can suppress bounded noise that does not cross the opposite threshold, not arbitrary contact bounce or asynchronous sampling hazards. Debounce and synchronization remain separate design decisions (see [Logic Design](Logic_Design.md#ch11--cdc-reset-debounce-and-verification)).
+
+**Why a pull-up can fail even with unlimited waiting.** Model the released output and receiver as a total constant leakage current I(L) *leaving* the node toward ground, with capacitance C and pull-up R to a supply V(S). This is a simplified DC/worst-case leakage model; use the actual signed leakage limits and power states of all connected devices. Kirchhoff's current law gives C dv/dt=(V(S)−v)/R−I(L). Thus the final voltage is V(final)=V(S)−I(L)R, the time constant is τ=RC, and for initial voltage V0:
+
+- v(t)=V(final)−(V(final)−V0) exp(−t/τ).
+- For a rising edge with V0 below the target T, the finite crossing time exists only if V(final)>T. Then t(T)=τ ln((V(final)−V0)/(V(final)−T)).
+- If V(final) equals T, the ideal rising curve only approaches T asymptotically; if below T, it never reaches T. Increasing the firmware delay cannot solve either case. A line already above a threshold does not require another rising-edge wait, but the initial logical state must still be established.
+
+**Worked release:** Assume V(S)=3.3 V, V0=0.2 V, C=100 pF, R=10 kΩ and I(L)=50 µA (a hypothetical aggregate worst-case current, not a GPIO default). For a hypothetical rising-threshold range 1.6–2.2 V:
+
+| R | Final voltage | τ | Earliest / latest crossing in this model |
+| --- | ---: | ---: | --- |
+| 10 kΩ | 2.8 V | 1.0 µs | 0.773 / 1.466 µs |
+| 47 kΩ | 0.95 V | 4.7 µs | Neither finite crossing exists |
+
+The 10 kΩ example needs a margin above the upper threshold, and a sample/decision deadline after the latest crossing plus propagation and synchronization time. For leakage alone the strict feasibility condition is R < (3.3−2.2)/50 µA =22 kΩ; that limit does not meet a finite timing requirement at equality. At 10 kΩ with a held-low voltage of 0.2 V, the resistor draws (3.3−0.2)/10 kΩ=310 µA. This is the pull-up branch current, not necessarily the sensor output's whole sink current, because leakage and other paths also contribute. A smaller R costs more asserted-state power and can exceed the driver's rated sink capability. Check VOL at actual load, worst-case supply/resistor tolerances, leakage direction and magnitude, input thresholds/capacitance, edge-rate limits, and operating/absolute-maximum voltage limits. Do not assume a powered-off input tolerates a pull-up.
+
+**Practice and evidence:** Start with the hysteresis trace; change 1.1 V to 0.9 V and predict where the output falls. For the release circuit, solve with a swept R, C, leakage and upper threshold, explicitly mark unreachable targets, and compare each finite result with a numerical search on v(t). Test the equality case and a high-impedance pull-up that never reaches the threshold. On a real board, use an oscilloscope to measure the analog edge and logic output under representative loading, then check the actual device's specified margins and timing. A logic analyzer alone cannot establish analog voltage margin. These are board-free teaching models, not measurements or approval of a specific component combination.
+
 ### 4. Capacitors, inductors, RC and frequency response
 
 For ideal C, i=C dv/dt. For ideal L, v=L di/dt. Finite current into C and finite voltage across L cause gradual changes. Energy stored in the ideal elements:
