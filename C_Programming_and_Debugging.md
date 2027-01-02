@@ -1089,6 +1089,48 @@ int main() {
 
 The byte-count example intentionally uses a small compile-time count; for runtime counts, check multiplication against SIZE_MAX before computing the allocation size. Template code can increase flash due to multiple instantiations. Inspect the link map and measured resource use rather than treating all templates as free or expensive by definition.
 
+#### 11.4.1 Typed time units and rounding at a timer boundary
+
+A bare integer such as 100 may mean microseconds, milliseconds, or timer ticks. In C++17, `<chrono>` allows the unit to be part of a type. A `std::chrono::duration<Rep, Period>` stores a count using representation Rep and a compile-time rational tick period measured in seconds. For instance, `std::chrono::milliseconds{25}` describes 25 ms, while a hypothetical signed integral duration type `using Tick10 = std::chrono::duration<std::int64_t, std::ratio<1, 100>>;` describes units of 10 ms. The number returned by count() is in the object's own units, not automatically seconds or milliseconds. Use the typed duration at an API boundary so the caller cannot silently pass a bare count with the wrong scale.
+
+A duration is an interval; a time_point is a position on a specific clock. Subtract two time points from the same clock to obtain elapsed time. In a host program, prefer steady_clock for elapsed measurements and system_clock for calendar timestamps; wall-clock corrections can disturb elapsed measurements. Even high_resolution_clock is not necessarily steady. See [WG21 N4659 (C++17-era draft), §§23.17.5–23.17.7](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf). An MCU or RTOS port needs its own verified clock, wrap/reset policy and available library support.
+
+| Conversion to signed 10 ms units (all values representable) | Result count | Nominal duration |
+| --- | ---: | ---: |
+| duration_cast of +25 ms | 2 | +20 ms |
+| floor of +25 ms | 2 | +20 ms |
+| ceil of +25 ms | 3 | +30 ms |
+| duration_cast of −25 ms | −2 | −20 ms |
+| floor of −25 ms | −3 | −30 ms |
+| ceil of −25 ms | −2 | −20 ms |
+| round of +25 ms (tie to even count) | 2 | +20 ms |
+
+Integer conversion to coarser units by duration_cast truncates toward zero for the signed, representable arithmetic above; floor and ceil round toward negative and positive infinity respectively. These functions are not checked numeric conversions: the intermediate arithmetic and destination range must be safe. Even an implicit conversion to finer units may overflow a narrow representation. The standard's conversion algorithm uses a common arithmetic type, which can still have finite range. See N4659 §23.17.5.7 (`time.duration.cast`). Do not rely on arithmetic overflow or cast a too-large value and then test whether the resulting small number fits.
+
+**A bounded firmware adaptor.** Suppose the caller supplies a signed integer millisecond duration, and a hypothetical interface accepts 0–255 whole 10 ms intervals. Its contract is to encode a nominal duration **at least** the request (not an elapsed-time guarantee) or return INVALID/RANGE without changing the output. Reject negative requests first. For a nonnegative value m in a sufficiently wide integer type, compute quotient q=m/10 and remainder r=m%10; n=q+(r!=0). Compare n with 255 before narrowing. This avoids the potential overflow of rounding by adding 9 to an input that may already be near its type maximum. In this simple case no scaled multiplication is needed before narrowing; for arbitrary rational period ratios, separately check multiplication and representability.
+
+| Requested ms | Encoded count | Nominal interval or result |
+| ---: | ---: | --- |
+| −1 | unchanged | INVALID |
+| 0 | 0 | 0 ms (allowed by this exercise only) |
+| 1 | 1 | 10 ms |
+| 20 | 2 | 20 ms |
+| 25 | 3 | 30 ms |
+| 2550 | 255 | 2550 ms |
+| 2551 | unchanged | RANGE |
+
+The opposite requirement, encoding an interval **no greater** than a 25 ms budget, permits at most two whole 10 ms units in this nominal model; rounding up would exceed the budget. If both bounds must equal 25 ms, this coarse interface cannot express it. Decide from the requirement, not from whichever rounding API is convenient. A real counter might interpret zero specially or require N−1 rather than N in a register; consult the actual hardware/OS contract before programming it.
+
+**Phase matters:** in a separate idealized periodic tick model, events occur at 10,20,30,… ms. If a request arrives at 9 ms and the system counts three subsequent tick events, the third arrives at 30 ms, just 21 ms after the request. Thus a rounded nominal interval of three ticks does not alone guarantee a 25 ms elapsed delay for a tick-aligned API. A true relative timer may use a different start/compare rule. Check tick phase, scheduling delay, clock tolerance, timeout semantics, counter rollover and whether the target clock advances through sleep; distinguish an earliest permitted time from a latest permissible deadline. See also [Real-Time Embedded Systems](ESE_Core/02_Real_Time_Embedded_Systems.md).
+
+**Independent practice:** calculate the range and rounding for 7 ms ticks, a maximum count of 31, and requested delays 0,1,7,8,217,218 ms. Implement the checked adaptor in C++17 with a typed input duration and explicit status; keep a sentinel output unchanged on rejected values. Compare with a simple wider-arithmetic oracle on a small exhaustive domain, test the largest and smallest input representation values without overflowing, and deliberately substitute truncation or narrow before range checking. Test signed negative floor/ceil separately in a safe domain. For a host clock exercise, compare elapsed time using steady_clock and report the units; the host clock cannot prove MCU timer precision or deadlines. Use the real compiler and board/timer tests before claiming firmware timing or hardware support.
+
+<details><summary>Check your 7 ms results</summary>
+
+The first five requests encode counts 0, 1, 1, 2 and 31 respectively. The 218 ms request needs 32 intervals, so reject it without mutating the output. The highest accepted input is 217 ms. The nominal rounding error for accepted nonnegative requests is between zero and six milliseconds inclusive; this is not a measured timing error.
+
+</details>
+
 ### 11.5 Checked host example: bounded staging and exclusive resource lifetime
 
 [modern_cpp.cpp](ESE_Core/examples/modern_cpp.cpp) is a standalone C++17 laboratory. It contains a small fixed-capacity batch that rejects overflow rather than overwriting, returns optional values, and keeps size private. A separate mock-session guard acquires a resource, releases it on both success and early failure, and does not release a resource it could not acquire. It deliberately deletes copy/move operations for the exclusive guard.
