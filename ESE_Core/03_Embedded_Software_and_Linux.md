@@ -282,6 +282,40 @@ process(item)
 
 All state changes determining the predicate must follow the synchronization contract. A separate notification without the protected predicate can introduce lost wakeups in incorrectly designed code. For a bounded producer/consumer queue, define full behavior, shutdown, wait bounds, cancellation and ownership of pending items.
 
+#### Close a bounded queue without losing accepted work
+
+A queue in a wearable host application may connect a sensor simulator (producer) with a feature-extraction worker (consumer). Returning from a condition wait does not prove that an item or a free slot exists. The queue's protected state is the source of truth; a condition variable is a notification mechanism, not a stored count of events.
+
+**Choose a shutdown contract.** Here the queue has fixed capacity K>0, a Boolean closed flag initially false, and FIFO order. One ordinary non-recursive mutex protects all state including slots, indices, count and closed. This example uses **graceful close and drain**, not immediate cancellation. After close no new item is accepted, but every previously accepted item remains available for a consumer. Close is idempotent. A successful enqueue transfers ownership to the queue; a rejected enqueue leaves ownership with the producer. A dequeue transfers the item to its consumer. The queue cannot promise that processing an item after dequeue succeeds; completion acknowledgement is a different contract.
+
+| Operation under mutex | Open queue | Closed queue |
+| --- | --- | --- |
+| Put, count<K | Accept item at tail | Reject; queue unchanged |
+| Put, count=K | Wait for not_full; recheck | Reject; queue unchanged |
+| Get, count>0 | Remove oldest | Remove oldest (drain) |
+| Get, count=0 | Wait for not_empty; recheck | Return end-of-stream |
+| Close | Set closed=true; notify both groups | Already closed; no new effect |
+
+Use two condition variables, not_empty for consumers and not_full for producers, with the same queue mutex. Producers loop while count==K AND !closed, then check closed before accepting anything. Consumers loop while count==0 AND !closed, then return end-of-stream only if closed AND count==0. Otherwise perform the validated FIFO operation, signal the opposite group after each successful insert/remove, and unlock. The condition wait releases the mutex as part of blocking and reacquires it before returning; manually unlocking before waiting introduces a race. Keep predicate changes and notifications inside the lock in this design. Signal at least one eligible waiter after each successful item/slot transition, not merely on the first transition out of empty/full, unless a separate proven handoff protocol wakes the remaining waiters.
+
+**Close wakes everybody.** While holding the mutex set closed=true and broadcast on both condition variables before releasing the lock. A blocked producer must recheck and reject; a blocked consumer must recheck and drain or return end-of-stream. One notification to just one waiter is not enough, because no further insertion may ever occur to wake the others. Threads arriving after close see the persistent flag; no notification is required for them. A spurious wakeup or a competitor taking the slot first is handled by rechecking the predicate, never assuming the notification reserves an item.
+
+| Trace (capacity 2) | State / outcome |
+| --- | --- |
+| Put A, put B; producer P waits to put C | [A,B], open, P blocked |
+| Close | [A,B], closed, P becomes runnable |
+| P reacquires mutex | C rejected, [A,B] unchanged |
+| Consumer get twice | A then B, [] |
+| Consumer get again | Closed/end-of-stream, no item |
+
+Second trace: with an empty open queue, consumers C1 and C2 both wait. Close sets the flag and broadcasts not_empty so both can finish. There is no leftover item and no later producer required. With only signal, a legal execution wakes just C1 and can leave C2 asleep indefinitely.
+
+**Test the contract, not a lucky thread schedule.** Start with one or two slots, two producers, two consumers, and one controller that closes. Enumerate possible operation orderings, including a spurious wake then a return to the wait loop, close before any put, close at full capacity, close while multiple consumers wait, and close after a final put. Track item identifiers and verify that every accepted item is dequeued at most once in FIFO order, no rejected item enters the queue, count stays in [0,K], and no new accept follows close. At close, assert every existing waiter is made eligible to run and no later call goes to sleep on these predicates. Use deliberately broken variants (signal instead of broadcast, closed-get always exits before draining or producer ignores closed) to check that tests can detect failure. Progress assumes the OS schedules runnable workers and they do not block forever in work outside the queue; a finite state model is not a real-time bound or complete pthread verification.
+
+**Resource lifetime:** Request close, arrange that all producers/consumers exit or join, and account for accepted but not yet processed items before destroying condition variables, mutex, buffer storage or pointed-to data. Never destroy synchronization objects just because a broadcast returned. Stop accepting new client calls before destruction. Timed waits, thread cancellation, error returns and application-level processing failures need explicit additional rules; this teaching state machine assumes normal successful synchronization calls and no cancellation or timeout, and performs processing outside the mutex. For a real lab, test shutdown with a watchdog and exact accepted/dequeued identifiers, then use race-detection tooling where supported. Do not substitute this for an ISR-safe RTOS queue or overwrite-on-full moving-average ring buffer.
+
+Primary references: [OSTEP, Condition Variables, §30.2](https://pages.cs.wisc.edu/~remzi/OSTEP/threads-cv.pdf) for the two-predicate bounded buffer; [POSIX Programmer's Manual: pthread_cond_wait](https://man7.org/linux/man-pages/man3/pthread_cond_wait.3p.html) and [pthread_cond_broadcast](https://man7.org/linux/man-pages/man3/pthread_cond_broadcast.3p.html) for synchronization and wakeup semantics. The close-and-drain contract and trace above are an independent application-level teaching design.
+
 ### Deadlock, starvation and priority inversion are distinct
 
 **Worked R6 / X3:** A holds bus_lock and waits for log_lock. B holds log_lock and waits for bus_lock. Neither proceeds. A shared total order of locks (everyone takes bus before log) removes this particular cycle; analyze other locks and error paths too.
