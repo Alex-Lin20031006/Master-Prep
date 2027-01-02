@@ -162,6 +162,40 @@ Suppose a teaching system uses 4 KiB pages. For virtual address 0x12345, the pag
 
 MCUs may lack an MMU yet offer an MPU that enforces region permissions; an MPU is not a full virtual-memory mechanism. Bare-metal and small RTOS systems may share an address space with limited protection. Do not assume all OS processes, RTOS tasks and bare-metal execution have identical isolation or overhead.
 
+### E3a. Copy-on-write (COW): same virtual address, separate private data
+
+A process created by `fork()` begins with logically duplicated private memory. Linux can postpone copying resident private pages until a write actually requires a separate copy. This is **copy-on-write (COW)**, not ordinary shared mutable memory. See [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html) and the teaching kernel [MIT 6.1810 COW lab](https://pdos.csail.mit.edu/6.1810/2025/labs/cow.html). These references explain the interface and the concept; the simplified model here is not Linux's actual page-fault implementation.
+
+Imagine a single 4 KiB private anonymous data page, originally writable. P is the parent, C the child, and both use virtual address 0x12345. Physical frame A has page-frame number 0xAB, with byte 7 at offset 0x345. A second byte on that page (offset 0x346) holds 4. Ignore page-table allocation, other pages, swapping, concurrent faults and allocation failures in this first trace.
+
+| Step | P mapping / byte at 0x12345 | C mapping / byte at 0x12345 | Live data frames |
+| --- | --- | --- | ---: |
+| Before fork | A / 7 | - | 1 |
+| Fork succeeds | A / 7 (COW) | A / 7 (COW) | 1 |
+| C reads the byte | A / 7 | A / 7 | 1 |
+| C writes 9 | A / 7 | B / 9 | 2 |
+| P reads its byte | A / 7 | B / 9 | 2 |
+| P writes 8, both exclusive | A / 8 | B / 9 | 2 |
+| C exits | A / 8 | - | 1 |
+
+With B at frame number 0xCD, C's physical address for that byte becomes 0xCD345 rather than 0xAB345. The virtual address did not change. C's second byte still equals 4: copying only the modified byte instead of preserving the rest of the page would lose data. The data-page allocation count in the table does not include kernel bookkeeping or other allocations.
+
+**Why the first shared write cannot just proceed:** a page-table entry (PTE) records a translation and access controls. A simple COW implementation temporarily prevents writes through both private mappings while they share the frame. A write causes a protection fault; the kernel distinguishes a logically writable COW page from a genuinely read-only mapping. If two private mappings still reference the page, it allocates another frame, preserves the page's bytes, updates the writer's translation/permissions, and retries the access. If the original anonymous frame is exclusive and the implementation can safely reuse it, the kernel can restore write permission without copying. In this model the mapping count changes with fork, copying and exit; frame storage is reclaimed only when its final modeled reference disappears. Real kernel references, pinning, locking, huge pages, fault handling and lifetime rules are more involved.
+
+Do not grant write permission to a page that was never writable merely because a write fault occurred. Do not retain a stale writable TLB translation after revoking permission or moving a mapping. The kernel must ensure translation and permission changes become effective for relevant CPUs; see [Linux page tables](https://docs.kernel.org/mm/page_tables.html) and [cache/TLB flushing](https://docs.kernel.org/core-api/cachetlb.html). A failed allocation cannot justify writing the still-shared private page; a real kernel's failure handling may terminate a process rather than return a recoverable error to the application.
+
+| Access contract | Can C's successful write change P's corresponding value? |
+| --- | --- |
+| Private writable memory inherited by fork | No; logical isolation must hold |
+| Deliberately shared writable mapping (`MAP_SHARED`) | Yes; use appropriate interprocess synchronization |
+| Genuinely read-only mapping | Write is not permitted |
+
+See [Linux mmap(2)](https://man7.org/linux/man-pages/man2/mmap.2.html) for private/shared mappings and protections. Shared memory visibility is distinct from persistence of file-backed data. A forked process may also inherit file descriptors pointing to the same open file description, despite having separate private data memory.
+
+**Independent practice:** build a small host-side state model with up to three process slots, each referencing one two-byte data frame and having an additional immutable read-only value. Start with (7,4). Implement fork (share), read, write (split if shared), release/exit and an injected allocation failure (reject a shared write without changing the model's state). Use a separate eager-copy reference model to compare every live process's bytes after each operation, and independently count live references to every frame. Test full process slots, repeat forks, exit order, repeated writes, a write to the truly read-only value, and failed allocation. For example, P forks C, C writes offset 0 to 9, P writes offset 1 to 6: P=(7,6), C=(9,4), two data frames. Then C exits, P=(7,6) is intact and only one frame remains. A model that writes directly to a shared private frame, frees a frame at the first exit, or upgrades read-only protection must fail a test.
+
+For a later user-space Linux exercise, use a disposable environment, a single-threaded program, a checked `fork()` result, and a parent that waits for the child and checks its exit status. Measure actual fault/memory statistics only after recording the page size, kernel, mapping type, and workload. Do not infer physical frame identity from equal virtual addresses or expect a fixed page-fault count. No kernel patch, hardware measurement or real-time guarantee is needed for the first model.
+
 ### Memory and persistence
 
 Files and device interfaces expose resource semantics through OS APIs. A successful file write may only update a cache; durability across power loss depends on synchronization/API and underlying filesystem/storage behavior. An application requiring reliable persistent configuration needs specified write, commit, and restart behavior. Storage media can have wear, erase-block, ordering and capacity limitations.
