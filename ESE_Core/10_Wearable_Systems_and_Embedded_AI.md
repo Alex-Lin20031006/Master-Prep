@@ -467,6 +467,43 @@ Accuracy=(TP+TN)/total; precision=TP/(TP+FP); recall=TP/(TP+FN); F1=2×precision
 Use synthetic or properly licensed and authorized inputs. Personal data and health-related signals are sensitive; do not publish raw identifiable records in a learning repository. Product validation must go beyond unit tests, and technical metrics are not a clinical claim.
 
 
+### Select an operating point for an imbalanced binary classifier
+
+A classifier's **score** ranks a window as more or less likely to belong to the positive class; a **decision threshold** turns that score into a label. The score is not necessarily a calibrated probability. An **operating point** is the resulting set of error rates at one chosen threshold. For this original, synthetic motion-window exercise, the labels describe movement, not a health condition. Each reference label is known and each score is a valid integer code from 0 to 3; use the explicit rule "positive if score ≥ threshold." Threshold 4 is a useful no-positive sentinel in this code domain. Do not assume a library's default decision rule uses the same equality convention.
+
+| Score code | Actual positive windows | Actual negative windows |
+| ---: | ---: | ---: |
+| 3 | 1 | 0 |
+| 2 | 0 | 2 |
+| 1 | 2 | 0 |
+| 0 | 0 | 5 |
+
+There are three positive and seven negative windows. Starting above the highest score, lower the threshold one distinct score at a time. Add **all** windows with that score to the predicted-positive set before recording a point. A threshold cannot distinguish two windows with identical scores. For example, at threshold 2 both score-2 negatives become false positives together. Recording a point after only the first would describe a rule the classifier cannot implement using its score alone.
+
+| Threshold | TP, FP, FN, TN | Precision | Recall (TPR) | False-positive rate (FPR) |
+| ---: | --- | ---: | ---: | ---: |
+| 4 (none) | 0, 0, 3, 7 | Undefined | 0 | 0 |
+| 3 | 1, 0, 2, 7 | 1 | 1/3 | 0 |
+| 2 | 1, 2, 2, 5 | 1/3 | 1/3 | 2/7 |
+| 1 | 3, 2, 0, 5 | 3/5 | 1 | 2/7 |
+| 0 (all) | 3, 7, 0, 0 | 3/10 | 1 | 1 |
+
+Recall (also called true-positive rate, TPR) is TP/(TP+FN); FPR is FP/(FP+TN), the fraction of actual negatives falsely flagged. Neither is precision. Lowering the threshold for a fixed set of scores cannot decrease TP or FP, but precision may rise or fall (compare thresholds 2 and 1). The precision-recall curve describes reachable pairs of precision and recall; its plotting endpoint with precision 1 and recall 0 in some APIs is a convention, not evidence that an empty prediction set has measured precision 1. If there are no actual positives, recall is undefined; if no actual negatives, FPR is undefined. A model that always predicts negative has 70% accuracy here but detects no movement.
+
+**Choose the rule on development data.** Suppose an illustrative acceptance requirement is recall ≥ 2/3 and FPR ≤ 0.30. Only threshold 1 meets both here. Threshold 3 has the highest defined precision but misses too many positives. If no reachable point meets the requirements, report that result and improve the data/model or revisit the requirements; do not silently ignore one constraint. Fit the model on training groups, choose the threshold on separate validation groups, then lock the model and comparator and measure on held-out test groups (see subject-disjoint evaluation below). Re-evaluate the exact quantized scores/comparator used by the target, since rounding may create ties or move a score across the threshold.
+
+**Prevalence matters.** The positive-class prevalence is the fraction of evaluated windows that are actually positive. Even with unchanged TPR and FPR, precision can change when the prevalence changes. For example, if TPR=90% and FPR=1%, a balanced set of 100 positive and 100 negative windows yields 90 TP and 1 FP (precision=90/91 ≈ 98.9%). A set of 100 positive and 9,900 negative windows, at the same conditional rates, yields 90 TP and 99 FP (precision=90/189 ≈ 47.6%). These are constructed counts, not an assumption that real-world rates remain constant. Evaluate on representative usage, report prevalence and the confusion matrix, and separate per-window errors from the number of actual notification events after debounce or merging. A window-level false-positive rate is not automatically false alerts per hour.
+
+**Independent implementation.** Write a brute-force evaluator that scans each labeled score at every threshold. Then independently implement a grouped sweep by counting positive and negative labels per score, accumulating these counts from high to low. Test both against the table, compare every candidate, reverse the input order, and verify that TP+FN and FP+TN remain constant. Reject malformed score codes and labels rather than treating missing data as negative. Include empty input, all-positive/all-negative sets, no predicted positives, tied scores containing both labels, and thresholds just outside the code domain. Return an explicit "no feasible threshold" when the requirements are undefined or unsatisfied; do not treat undefined values as passing. For practice, change one score-0 negative window into a positive without changing its score. Predict whether either constraint still allows a threshold before running the evaluator.
+
+<details><summary>Check your reasoning</summary>
+
+There are now four positives and six negatives. At threshold 1, recall=3/4 but FPR=2/6 > 0.30; threshold 0 has FPR=1, and thresholds 2, 3 and 4 have recall at most 1/4. No feasible operating point exists. A strict greater-than comparison at threshold 1 in the original table instead produces the same labels as the inclusive threshold 2. Keep comparison semantics and score units with the deployed model's metadata.
+
+</details>
+
+Use [Google ML Crash Course: classification metrics](https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall) for imbalanced-class metric definitions, [scikit-learn precision_recall_curve](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.precision_recall_curve.html) for tied thresholds, inclusive score comparison and its plotting endpoints, and [scikit-learn threshold tuning](https://scikit-learn.org/stable/modules/classification_threshold.html) for separating classifier fitting from threshold selection. The integer exercise is a host evaluation model, not a measured device or clinical benchmark.
+
 ### Match detected events one-to-one before computing event metrics
 
 A detector may report the time of each pulse-like event rather than a class for every sample. A measurement of average rate can look correct even if the individual events are wrong: two missed events and two false detections can cancel in the total count. **Event-level evaluation** compares detected event times with independent reference event times over an explicitly defined observation interval. The [PhysioNet WFDB annotation-comparison guide](https://www.physionet.org/physiotools/wag/evnode10.htm) and [bxb documentation](https://www.physionet.org/physiotools/wag/bxb-1.htm) illustrate the concept of matching annotations within a time tolerance. The simpler rule below is our own board-free exercise, not the WFDB comparator or a medical standard.
