@@ -278,6 +278,30 @@ Suppose a device current step is 50 mA and the allowed supply deviation is 25 mV
 
 If a radio activation causes brownout, the firmware can repeatedly restart and consume more energy than expected. Diagnose dynamic supply response before trying to optimize sleep code.
 
+### Worked L7a: the same average current can have a different brownout risk
+
+A low average current is necessary for long battery life, but it does not guarantee a reliable supply during every operation. Use a simple **Thevenin equivalent** (open-circuit voltage Voc and series resistance R) for a first pass: Vterminal = Voc − Ibat × R. Here Ibat is the total instantaneous battery-side current. This is a static approximation, not an electrochemical battery, regulator or transient model.
+
+Consider a fictional 3.15 V source with 10 Ω effective series resistance, a constant 1 mA baseline, and two activities (sensor illumination and radio) each requiring another 12 mA for 10 ms every 100 ms. Assume their battery-side currents are known, independent and fixed; all other times have only the baseline. The downstream device requires at least 3.00 V in this teaching model.
+
+| Schedule within 100 ms | Peak battery current | Average battery current | Minimum terminal voltage | Ideal voltage requirement |
+| --- | ---: | ---: | ---: | --- |
+| Both activities at 0–10 ms | 25 mA | 3.4 mA | 2.90 V | Fails |
+| Sensor at 0–10 ms, radio at 10–20 ms | 13 mA | 3.4 mA | 3.02 V | Passes, only 20 mV margin |
+
+Check the charge arithmetic: 25×10 + 1×90 = 340 mA·ms; 13×20 + 1×80 = 340 mA·ms. Dividing by 100 ms gives 3.4 mA in both cases. The two plans therefore have equal *requested charge per cycle* in this model before any brownout. They do not have equal peak current, resistive loss or guaranteed successful work. Staggering is only an option if the sensor sampling and radio deadlines, startup costs, data buffering and actual current waveforms permit it. A fictional 3.02 V minimum does not demonstrate a safe real margin.
+
+**Undervoltage lockout (UVLO) and restart behavior.** Imagine an ideal supervisor that disables the load when the terminal voltage drops below 3.00 V and re-enables it at or above 3.10 V. Assume no off-state current and instantaneous decisions at separate observation steps. With the overlapping load still requested, the powered voltage is 2.90 V → disable; off voltage rebounds to 3.15 V → enable; the same demand causes another dip. Hysteresis (different falling and rising thresholds) can suppress chatter from smaller perturbations, but this example shows why hysteresis is not a guarantee if the full loaded/unloaded swing crosses both thresholds. If the example recovery threshold were 3.25 V, the load would instead remain off. Neither choice fixes an inadequate supply; treat an unexpected restart as a fault, not a reason to weaken a protection limit. Real UVLO, MCU brownout reset and battery-protection cutoff may be monitored at different nodes with different thresholds and timing. See [Analog Devices, UVLO and hysteresis](https://www.analog.com/en/resources/analog-dialogue/articles/adding-hysteresis-for-smooth-undervoltage-and-overvoltage-lockout.html) and [voltage supervisors and supply glitches](https://www.analog.com/en/resources/analog-dialogue/articles/voltage-supervisors-address-power-supply-noise-and-glitches.html).
+
+**Independent practice, no hardware required:**
+
+1. Draw the current and voltage traces over 100 ms. Repeat the arithmetic using R = 5 Ω and then 15 Ω. Which schedules satisfy the fictional 3.00 V limit? (At 5 Ω: both pass, minima 3.025 and 3.085 V. At 15 Ω: neither passes, minima 2.775 and 2.955 V.)
+2. Build a separate discrete-time spreadsheet or host simulation. For each slot, sum simultaneous battery-side currents and calculate terminal voltage; report mean current, minimum terminal voltage, time below the requirement and missed reporting deadlines separately.
+3. Test zero resistance, no activity, fully overlapping and disjoint activity, an exact threshold, a source that never reaches the recovery threshold, and a repeating restart. A negative-control test should expose an implementation that compares only the mean voltage to the cutoff. Treat a failed reporting interval as a failure rather than a successful low-energy cycle.
+4. In a real design, first consult the approved cell's load/temperature curves, peak-current ratings, converter and supervisor specifications, and system minimum-voltage limits. Measure the battery-side terminal voltage/current and relevant regulated rail at startup and under normal operating bursts with suitable equipment; correlate a reset-cause indicator with the voltage trace where supported. The effective source impedance varies with cell condition and time scale; regulator current may rise as input voltage falls. Threshold tolerance, wiring resistance, transient duration and margin matter. Never change a battery protection limit or exceed its ratings to make a failing prototype run.
+
+The engineering checkpoint is to explain why an estimated battery lifetime and a minimum-voltage/peak-current budget are separate constraints, and to show evidence for both without claiming a modeled waveform is a physical measurement.
+
 ## 5. PCB design: schematic, layout, and review
 
 Printed circuit boards turn electrical connections into geometry. A schematic describes the intended connections; a layout implements them using component placement, copper layers, pads, vias and tracks.
