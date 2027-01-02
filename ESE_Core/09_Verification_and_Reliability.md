@@ -228,6 +228,34 @@ This is an engineering teaching template, not evidence of regulatory, medical-de
 
 A retry scheme starts with a 10 ms wait, doubles up to a 40 ms cap, and permits three waits. Assuming no additional execution or queue delay, the total wait is 10+20+40=70 ms. If a user-facing deadline is 50 ms, this retry plan cannot meet it in the failure case. Either use a shorter policy, asynchronous reporting, or a different failure requirement. Include the initial attempt and processing overhead in a complete analysis.
 
+### Worked V5a: a retry limit is not an end-to-end deadline
+
+Imagine a simulated driver reading a stable configuration ID. The operation is safe to repeat if it returns an explicitly retryable status; reading a destructive FIFO, or an operation with an uncertain side effect, needs a different recovery policy. A malformed request is terminal, not a reason to retry. See [AWS Well-Architected REL05-BP03](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp03.html) for retry classification and limits. The example below is an original firmware timing contract, not a cloud API specification.
+
+The caller needs a final success or explicit failure report by 50 ms after the request was released. Each started attempt, including timeout and cancellation/cleanup, has a verified-for-the-model upper bound A=8 ms. Permit at most three retries (four attempts including the first). The nominal waits before retries are 10, 20, 40 ms. Assume each wait can overshoot by at most J=2 ms due to scheduling, and reserve R=3 ms after the final attempt or decision to prepare/deliver the report. Assume any other dispatch and decision costs are already included in those bounds. Measure these assumptions separately on a real target.
+
+Let elapsed be the time since request release measured against a monotonic clock. The initial attempt is allowed only if at least A+R remains before the deadline. After a retryable result, proceed only if another retry is permitted and the remaining time is at least next wait + J + A + R. Use inclusive equality for the defined inclusive deadline. Recheck elapsed time after waking and before starting an attempt. If actual timing exceeds an assumed bound, stop and report a timing fault (and mark a deadline miss if the report is late); do not assume cancellation or the report can always finish by the deadline after an unbounded delay. If no attempt fits, return an explicit budget-exhausted status; if the count limit is exhausted, return retry-exhausted. The initial attempt may fail terminally or succeed without waiting.
+
+| Event | Elapsed (ms) | Remaining before deadline (ms) | Decision |
+| --- | ---: | ---: | --- |
+| Initial attempt starts | 0 | 50 | 8+3 fits |
+| First retryable result | 6 | 44 | 10+2+8+3=23 fits |
+| First wait ends (no overshoot) | 16 | 34 | 8+3 fits; start attempt 2 |
+| Second retryable result | 21 | 29 | 20+2+8+3=33 does not fit |
+| Report | ≤24 | ≥26 | Stop; two attempts started |
+
+A fast trace may allow more attempts: if attempt 1 ends at 2 ms and attempt 2 takes 2 ms after the 10 ms wait, the elapsed time is 14 ms. Now 20+2+8+3=33 fits in the remaining 36 ms, so a third attempt can start after the next wait, provided the time check on waking passes. With no overshoot, it starts at 34 ms, can finish by 42 ms and report by 45 ms. A fourth attempt cannot fit the full next wait in this trace. Never decide only from the maximum retry count or restart a fresh 50 ms timeout on every attempt. A timeout per attempt bounds part of the operation; a **deadline** bounds its entire allowed elapsed time. [FreeRTOS xTaskCheckForTimeOut](https://www.freertos.org/media/2018/FreeRTOS_Reference_Manual_V10.0.0.pdf) illustrates preserving a timeout budget across repeated waits; [gRPC's deadline guide](https://grpc.io/docs/guides/deadlines/) explains deducting elapsed time when propagating a deadline. Neither source removes the need to bound scheduling and report costs in this model.
+
+**Independent exercise:** Set the deadline to 31 ms. Attempt 1 takes 8 ms and fails with retryable status; the 10 ms wait overshoots by 2 ms. Can attempt 2 start if its maximum duration is 8 ms? Compute the latest final report time. Then test a one-millisecond smaller deadline, a success on the very first call, a terminal failure, maximum retry count zero, and a wait whose actual overshoot exceeds the assumed bound. Build a fake-clock harness that advances according to a scripted sequence, checks started attempts, terminal status, actual report time and deadline misses, and compares each decision with an independent cumulative-time table. Include a deliberate bug that reserves only the nominal wait without the next attempt/report costs. In this example the work is safe to retry; never treat a timeout alone as proof the previous operation had no effect.
+
+<details><summary>Check the deadline boundary</summary>
+
+With 31 ms, after attempt 1 the remaining time is 23 ms, exactly 10+2+8+3. The second attempt starts at 20, can end at 28 and report by 31. With 30 ms the admission check rejects the second attempt, even though a faster attempt could sometimes fit. The policy is conservative because the contract budgets the maximum, not an optimistic typical duration. If the scheduler wakes after the deadline, no subsequent attempt can restore the lost time; report and measure the miss.
+
+</details>
+
+For C implementation, validate nonnegative duration bounds and compare each cost against remaining time before subtraction, or use checked/wider arithmetic when summing costs; do not let a wrapped integer make an over-budget operation appear cheap. Use the rollover-safe time contract appropriate to the actual timer, not wall-clock time. If another layer retries internally, include those attempts in the end-to-end bound, or choose a single layer to own the retry policy. Multiple clients may also need bounded randomized waits to avoid repeated synchronized contention. Verify measured upper bounds, queueing, scheduler latency and cancellation on the actual target before claiming any real deadline guarantee. A fake-clock result establishes only the modeled policy.
+
 ## 6. Timing, energy and measurement methodology
 
 Before testing, record firmware revision, board revision, compiler and flags, clocks, input, supply voltage, temperature/load conditions, sample count, and instrument settings. Preserve raw logs and the analysis script. Use a GPIO marker or appropriate trace facility when measuring on hardware; account for marker overhead, instrument resolution, electrical compatibility and safe grounding. Host elapsed time is not MCU latency.
